@@ -3,6 +3,7 @@ use laravel::cookie::Cookie;
 use laravel::inertia::{self, props};
 use laravel::prelude::*;
 use laravel::time::civil::Date;
+use laravel::url;
 use serde::Serialize;
 
 use crate::models::{Commodity, MarketType, Price, Region, User, WatchItem};
@@ -66,6 +67,12 @@ pub async fn index(
         inertia::render("Prices/Index", props! { region, regions, prices, latest_date, watched })
             .with_cookie(remembered),
     )
+}
+
+/// The absolute link to one city's board, for emails and chat messages. `route!` and `url::to`
+/// write the root without its `/`, which leaves `http://host?region=34`...
+pub fn board_url(region_id: i64) -> String {
+    format!("{}/?region={region_id}", url::to("/").trim_end_matches('/'))
 }
 
 /// The city asked for, else the one remembered from the last visit, else Jakarta Pusat.

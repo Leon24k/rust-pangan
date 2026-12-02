@@ -13,8 +13,12 @@ pub fn routes(route: &mut Router) {
     route.get("/", prices::index);
     resource!(regions::commodities::{show});
     route
-        .get("/berhenti-langganan/{user}/{list}", unsubscribes::store)
+        .get("/berhenti-langganan/{user}/{list}", unsubscribes::create)
         .middleware(ValidateSignature);
+    route
+        .post("/berhenti-langganan/{user}/{list}", unsubscribes::store)
+        .middleware(ValidateSignature)
+        .without_middleware::<PreventRequestForgery>();
 
     route.middleware(RedirectIfAuthenticated).group(|route| {
         route.get("/register", registrations::create);

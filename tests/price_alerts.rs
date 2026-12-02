@@ -49,6 +49,10 @@ async fn one_email_per_user_lists_every_rule_that_fired(app: Application) -> lar
                     && text.contains("/berhenti-langganan/")
                     && !text.contains("Beras")
             })
+            && email
+                .headers()
+                .iter()
+                .any(|(name, value)| name == "List-Unsubscribe-Post" && value == "List-Unsubscribe=One-Click")
     });
     mail.assert_queued_where::<PriceAlertEmail>(|email| {
         email.has_to(&budi.email) && email.mailable().alert.moves.len() == 1

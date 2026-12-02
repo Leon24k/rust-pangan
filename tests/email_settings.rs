@@ -51,13 +51,33 @@ async fn guests_are_sent_to_login(app: Application) {
 }
 
 #[laravel::test]
-async fn the_signed_link_in_an_alert_turns_alert_emails_off_without_logging_in(
+async fn opening_the_signed_link_only_asks_so_link_scanners_unsubscribe_no_one(
     app: Application,
 ) -> laravel::Result<()> {
     let user = User::factory().create().await?;
-    let link = url::signed_route(unsubscribes::store, (user.id, EmailList::Alerts))?;
+    let link = url::signed_route(unsubscribes::create, (user.id, EmailList::Alerts))?;
 
     app.get(path(&link))
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("Unsubscribes/Create")
+        .equals("list", "peringatan")
+        .satisfies("action", |action: String| action.ends_with(path(&link)));
+
+    let user = User::find_or_fail(user.id).await?;
+    assert!(user.email_alerts && user.weekly_digest);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn posting_to_the_signed_link_turns_alert_emails_off_without_logging_in(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let link = url::signed_route(unsubscribes::create, (user.id, EmailList::Alerts))?;
+
+    app.post(path(&link))
+        .form([("List-Unsubscribe", "One-Click")])
         .await
         .assert_ok()
         .assert_inertia()
@@ -71,11 +91,11 @@ async fn the_signed_link_in_an_alert_turns_alert_emails_off_without_logging_in(
 }
 
 #[laravel::test]
-async fn the_signed_link_in_a_digest_turns_only_the_digest_off(app: Application) -> laravel::Result<()> {
+async fn posting_to_the_signed_link_in_a_digest_turns_only_the_digest_off(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
-    let link = url::signed_route(unsubscribes::store, (user.id, EmailList::Digest))?;
+    let link = url::signed_route(unsubscribes::create, (user.id, EmailList::Digest))?;
 
-    app.get(path(&link))
+    app.post(path(&link))
         .await
         .assert_ok()
         .assert_inertia()
@@ -91,7 +111,7 @@ async fn the_signed_link_in_a_digest_turns_only_the_digest_off(app: Application)
 async fn a_tampered_unsubscribe_link_is_rejected(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
     let victim = User::factory().create().await?;
-    let link = url::signed_route(unsubscribes::store, (user.id, EmailList::Alerts))?;
+    let link = url::signed_route(unsubscribes::create, (user.id, EmailList::Alerts))?;
     let tampered = path(&link).replacen(
         &format!("/berhenti-langganan/{}/", user.id),
         &format!("/berhenti-langganan/{}/", victim.id),
@@ -99,15 +119,17 @@ async fn a_tampered_unsubscribe_link_is_rejected(app: Application) -> laravel::R
     );
 
     app.get(&tampered).await.assert_forbidden();
-    app.get(format!("/berhenti-langganan/{}/peringatan", user.id))
+    app.post(&tampered).await.assert_forbidden();
+    app.post(format!("/berhenti-langganan/{}/peringatan", user.id))
         .await
         .assert_forbidden();
-    app.get(path(&link).replacen("/peringatan", "/ringkasan", 1))
+    app.post(path(&link).replacen("/peringatan", "/ringkasan", 1))
         .await
         .assert_forbidden();
 
     assert!(User::find_or_fail(victim.id).await?.email_alerts);
-    assert!(User::find_or_fail(user.id).await?.email_alerts);
+    let user = User::find_or_fail(user.id).await?;
+    assert!(user.email_alerts && user.weekly_digest);
 
     Ok(())
 }

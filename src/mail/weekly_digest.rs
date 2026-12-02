@@ -17,12 +17,9 @@ pub struct WeeklyDigestEmail {
 
 impl Mailable for WeeklyDigestEmail {
     fn build(&self) -> laravel::Result<Message> {
-        let unsubscribe = url::signed_route(unsubscribes::store, (self.user.id, EmailList::Digest))?;
+        let unsubscribe = url::signed_route(unsubscribes::create, (self.user.id, EmailList::Digest))?;
 
-        let mut cities = Vec::new();
-        for city in &self.digest.cities {
-            cities.push(section(city)?);
-        }
+        let cities: Vec<String> = self.digest.cities.iter().map(section).collect();
 
         let text = format!(
             "Halo {name},\n\n\
@@ -39,16 +36,17 @@ impl Mailable for WeeklyDigestEmail {
         Ok(Message::new()
             .subject("Ringkasan harga pangan minggu ini")
             .header("List-Unsubscribe", format!("<{unsubscribe}>"))
+            .header("List-Unsubscribe-Post", "List-Unsubscribe=One-Click")
             .text(text))
     }
 }
 
-fn section(city: &CityDigest) -> laravel::Result<String> {
+fn section(city: &CityDigest) -> String {
     let risers = ranked(&city.risers, "Belum ada bahan yang naik minggu ini.");
     let fallers = ranked(&city.fallers, "Belum ada bahan yang turun minggu ini.");
     let watched: Vec<String> = city.watched.iter().map(watched_line).collect();
 
-    Ok(format!(
+    format!(
         "== {region} (data sampai {date}) ==\n\n\
          Yang makin mahal minggu ini:\n{risers}\n\n\
          Yang lebih murah:\n{fallers}\n\n\
@@ -57,8 +55,8 @@ fn section(city: &CityDigest) -> laravel::Result<String> {
         region = city.region.name,
         date = indonesian::date(city.latest_date),
         watched = watched.join("\n"),
-        board = route!(prices::index, region = city.region.id)?,
-    ))
+        board = prices::board_url(city.region.id),
+    )
 }
 
 fn ranked(changes: &[CommodityChange], empty: &str) -> String {

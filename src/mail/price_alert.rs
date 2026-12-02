@@ -17,7 +17,7 @@ pub struct PriceAlertEmail {
 impl Mailable for PriceAlertEmail {
     fn build(&self) -> laravel::Result<Message> {
         let region = &self.alert.region;
-        let unsubscribe = url::signed_route(unsubscribes::store, (self.user.id, EmailList::Alerts))?;
+        let unsubscribe = url::signed_route(unsubscribes::create, (self.user.id, EmailList::Alerts))?;
 
         let mut moves = Vec::new();
         for price_move in &self.alert.moves {
@@ -43,6 +43,7 @@ impl Mailable for PriceAlertEmail {
         Ok(Message::new()
             .subject(format!("Harga bergerak di {}", region.name))
             .header("List-Unsubscribe", format!("<{unsubscribe}>"))
+            .header("List-Unsubscribe-Post", "List-Unsubscribe=One-Click")
             .text(text))
     }
 }

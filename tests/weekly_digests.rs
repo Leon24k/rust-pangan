@@ -121,9 +121,15 @@ async fn the_digest_lists_a_citys_biggest_moves_and_the_users_own_commodities(ap
         ),
         "{text}"
     );
-    assert!(text.contains("?region=34"), "{text}");
+    assert!(text.contains("/?region=34"), "{text}");
     assert!(text.contains("Sumber: PIHPS Nasional, Bank Indonesia"), "{text}");
     assert!(text.contains("/berhenti-langganan/"), "{text}");
+    assert!(
+        digest
+            .headers()
+            .iter()
+            .any(|(name, value)| name == "List-Unsubscribe-Post" && value == "List-Unsubscribe=One-Click")
+    );
     app.assert_database_has(
         "digest_sends",
         json!({ "user_id": siti.id, "week_start": "2026-11-30" }),
