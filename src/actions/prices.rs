@@ -5,7 +5,7 @@ use laravel::model::{create, row, update};
 use laravel::time::civil::Date;
 
 use crate::config::pihps::Pihps;
-use crate::models::{Commodity, MarketType, Price, PriceSnapshot, Region, SnapshotStatus};
+use crate::models::{Commodity, MarketType, PriceSnapshot, Region, SnapshotStatus};
 use crate::services::pihps::PihpsClient;
 use crate::support::pihps::{self, Anomaly, CommodityId, ParsedPrice};
 
@@ -192,23 +192,35 @@ async fn store(snapshot: &PriceSnapshot) -> laravel::Result<i32> {
     Ok(i32::try_from(prices.len())?)
 }
 
+/// Writes the snapshot's prices, keeping any stored price that came from a newer snapshot so
+/// replaying an old snapshot can't undo BI's later revisions.
 async fn upsert(snapshot: &PriceSnapshot, prices: &[ParsedPrice]) -> laravel::Result<()> {
-    let rows = prices.iter().map(|price| {
-        row!(Price {
-            region_id: snapshot.region_id,
+    struct Row {
+        commodity_id: CommodityId,
+        date: Date,
+        price_rupiah: i64,
+    }
+
+    let rows: Vec<Row> = prices
+        .iter()
+        .map(|price| Row {
             commodity_id: price.commodity_id,
-            market_type: snapshot.market_type,
             date: price.date,
             price_rupiah: price.price_rupiah,
-            snapshot_id: snapshot.id,
         })
-    });
+        .collect();
+    let (region_id, market_type, snapshot_id) = (snapshot.region_id, snapshot.market_type, snapshot.id);
+    let now = laravel::now().timestamp();
 
-    Price::upsert(
-        rows,
-        (Price::region_id, Price::commodity_id, Price::market_type, Price::date),
-        [Price::price_rupiah, Price::snapshot_id],
+    db::query!(
+        "INSERT INTO prices (region_id, commodity_id, market_type, date, price_rupiah, snapshot_id, created_at, updated_at)
+         SELECT {region_id}, incoming.commodity_id, {market_type}, incoming.date, incoming.price_rupiah, {snapshot_id}, {now}, {now}
+         FROM (VALUES {...rows(commodity_id, date, price_rupiah)}) AS incoming (commodity_id, date, price_rupiah)
+         ON CONFLICT (region_id, commodity_id, market_type, date) DO UPDATE
+         SET price_rupiah = EXCLUDED.price_rupiah, snapshot_id = EXCLUDED.snapshot_id, updated_at = EXCLUDED.updated_at
+         WHERE prices.snapshot_id <= EXCLUDED.snapshot_id"
     )
+    .insert()
     .await?;
 
     Ok(())

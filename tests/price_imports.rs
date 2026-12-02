@@ -184,3 +184,36 @@ async fn a_jump_from_the_stored_price_holds_back_the_import(_app: Application) -
 
     Ok(())
 }
+
+#[laravel::test]
+async fn replaying_an_older_snapshot_keeps_the_newer_prices(_app: Application) -> laravel::Result<()> {
+    let region = jakarta_pusat().await?;
+    let (start, end) = (date(2026, 11, 23), date(2026, 12, 2));
+    let older = create!(PriceSnapshot {
+        region_id: region.id,
+        market_type: MarketType::Traditional.code(),
+        start_date: start,
+        end_date: end,
+        http_status: 200,
+        body: GRID.replace(r#""23/11/2026":"15,050""#, r#""23/11/2026":"14,900""#),
+        status: SnapshotStatus::Failed,
+        rows_imported: 0,
+        fetched_at: laravel::now(),
+    })
+    .await?;
+    let _http = client::fake().with("*GetGridDataDaerah*", GRID);
+    let newer = prices::import(&region, MarketType::Traditional, start, end).await?;
+
+    let replayed = prices::reparse(older).await?;
+
+    let beras = Price::query()
+        .filter(Price::commodity_id.eq(1) & Price::date.eq(start))
+        .first()
+        .await?
+        .unwrap();
+    assert_eq!(replayed.status, SnapshotStatus::Imported);
+    assert_eq!((beras.price_rupiah, beras.snapshot_id), (15_050, newer.id));
+    assert_eq!(Price::query().count().await?, 147);
+
+    Ok(())
+}
