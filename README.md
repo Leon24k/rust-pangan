@@ -1,34 +1,101 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# Harga Pangan Watcher
 
-## About Laravel
+Price alerts for warung owners and caterers. The app imports daily food prices for 110 Indonesian cities, shows each city's price board and a chart per commodity, and lets users watch commodities. When a watched price moves past a user's rule, they get an email, a Telegram message, or both. Every Saturday morning they get a weekly digest.
 
-Laravel for Rust is a full-stack web framework built for ambitious applications. We believe building software should be a productive, rewarding experience from day one. Laravel gives you everything you need out of the box by handling the foundational pieces of modern web development, such as:
+Built with Laravel for Rust 0.1.4 (beta), PostgreSQL, and Inertia with React, TypeScript, and Tailwind.
 
-- [Simple, fast routing engine](https://laravel.com/rust/docs/routing).
-- Modern frontends in React or Vue with [Inertia](https://laravel.com/rust/docs/inertia).
-- Expressive [request validation](https://laravel.com/rust/docs/validation).
-- Multiple back-ends for [session](https://laravel.com/rust/docs/session) and [cache](https://laravel.com/rust/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/rust/docs/models).
-- Database agnostic [schema migrations](https://laravel.com/rust/docs/migrations).
-- [Robust background job processing](https://laravel.com/rust/docs/queues).
-- [Concurrent task management](https://laravel.com/rust/docs/tasks).
-- [Durable, fault-tolerant workflows](https://laravel.com/rust/docs/workflows).
-- [Real-time event broadcasting](https://laravel.com/rust/docs/broadcasting).
+## Data source
 
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
+Prices come from [PIHPS Nasional](https://www.bi.go.id/hargapangan), Bank Indonesia's national strategic food price information center. They are average retail prices per market type, so they can differ from what a supplier charges. Every page, email, and Telegram message credits "PIHPS Nasional, Bank Indonesia". The importer waits `PIHPS_REQUEST_DELAY` seconds (3 by default) between requests and identifies itself with `PIHPS_USER_AGENT`.
 
-## Learning Laravel
+## Local development
 
-Laravel for Rust has extensive and thorough [documentation](https://laravel.com/rust/docs), making it a breeze to get started with the framework. If you're new to Laravel for Rust, start with the [installation guide](https://laravel.com/rust/docs/installation).
+You need Rust, Node.js, and a PostgreSQL server, such as one from [DBngin](https://dbngin.com), with an empty `harga_pangan` database.
 
-## Code of Conduct
+```shell
+cargo run -- key:generate        # creates .env from .env.example with an APP_KEY
+npm install
+cargo run -- migrate
+cargo run -- pihps:sync          # commodities and cities
+cargo run -- prices:backfill --from 2026-06-01 --to 2026-12-02
+npm run dev                      # web server, queue worker, and Vite
+```
 
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
+Point `DATABASE_URL` in `.env` at your database if it isn't `postgres://postgres@127.0.0.1/harga_pangan`. With `MAIL_MAILER=log`, emails are written to the log instead of sent. To try the Telegram bot locally, create a bot with [@BotFather](https://t.me/BotFather), set `TELEGRAM_BOT_TOKEN` and `TELEGRAM_BOT_USERNAME` in `.env`, and run `cargo run -- telegram:poll` next to `npm run dev`.
 
-## Security Vulnerabilities
+Checks: `cargo test`, `cargo clippy --all-targets`, `cargo fmt --check`, `npm run types:check`, and `npm run check`.
 
-If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
+## Self-hosted production
 
-## License
+### Build
 
-Laravel for Rust is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+```shell
+npm ci && npm run build      # writes public/build
+cargo build --release        # writes target/release/harga-pangan, migrations included
+```
+
+Copy the binary, `public/`, `resources/views/`, and `storage/` to the server, for example to `/srv/harga-pangan`. Start every process from that directory.
+
+### Environment
+
+Put these in `/srv/harga-pangan/.env`:
+
+| Key | Value |
+| --- | --- |
+| `APP_ENV`, `APP_DEBUG` | `production`, `false` |
+| `APP_KEY` | A new key from `./harga-pangan key:generate --show` |
+| `APP_URL` | The public URL, such as `https://hargapangan.example.id` |
+| `DATABASE_URL` | `postgres://user:password@127.0.0.1/harga_pangan` |
+| `MAIL_MAILER`, `RESEND_API_KEY` | `resend` and its key (`ses` needs the `ses` Cargo feature) |
+| `MAIL_FROM_ADDRESS`, `MAIL_FROM_NAME` | The sender of alerts and digests |
+| `ADMIN_EMAIL` | Receives the report when a day's price import has problems |
+| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME` | From @BotFather. Leave both empty to turn Telegram off |
+| `TELEGRAM_WEBHOOK_SECRET` | A random string of letters, digits, `_` and `-`, for webhook mode |
+
+Keep `QUEUE_CONNECTION=database` and `CACHE_STORE=database`. Rate limits, the Telegram poller's position, and `queue:restart` all live in the cache.
+
+### Deploy
+
+On each deploy, replace the files, then run the migrations and restart the processes:
+
+```shell
+./harga-pangan migrate --force
+sudo systemctl restart harga-pangan-web harga-pangan-queue harga-pangan-telegram
+```
+
+### Processes
+
+Run three systemd units. They differ only in `ExecStart`:
+
+```ini
+# /etc/systemd/system/harga-pangan-web.service
+[Unit]
+Description=Harga Pangan Watcher web server
+After=network.target postgresql.service
+
+[Service]
+User=hargapangan
+WorkingDirectory=/srv/harga-pangan
+ExecStart=/srv/harga-pangan/harga-pangan serve --host 127.0.0.1 --port 8000
+Restart=always
+KillSignal=SIGTERM
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target
+```
+
+- `harga-pangan-queue`: `ExecStart=/srv/harga-pangan/harga-pangan queue:work --concurrency=4` and `TimeoutStopSec=300`. The daily import, alert checks, emails, and Telegram messages all run here. A restart that cuts off an import is safe, because the next hourly run imports whatever is still missing.
+- `harga-pangan-telegram`: `ExecStart=/srv/harga-pangan/harga-pangan telegram:poll`, only when the server has no public HTTPS. With HTTPS, skip this unit and run `./harga-pangan telegram:webhook --set` once instead. Telegram then posts to `APP_URL/telegram/webhook`, which the web server answers. `telegram:webhook --delete` switches back to polling.
+
+The scheduler runs from one cron line. It imports prices on weekday afternoons, refreshes the city list on Mondays, and sends digests on Saturdays:
+
+```shell
+* * * * * cd /srv/harga-pangan && ./harga-pangan schedule:run >> /dev/null 2>&1
+```
+
+### Reverse proxy
+
+Put Caddy or nginx in front of port 8000 to terminate TLS, and have it send `X-Forwarded-For` and `X-Forwarded-Proto`. The app trusts these headers only from `127.0.0.1` and `::1`, so run the proxy on the same machine or add its address to `trust_proxies` in `src/app.rs`.
+
+`APP_URL` must be the exact public origin, scheme and host included. Unsubscribe links in emails are signed against it, and the confirmation POST is checked against the URL the request arrives on. If the scheme or host differs, those links answer `403`. Telegram also calls the webhook only over HTTPS.
