@@ -1,3 +1,4 @@
+mod alerts_evaluate;
 mod inspire;
 mod pihps_sync;
 mod prices_backfill;

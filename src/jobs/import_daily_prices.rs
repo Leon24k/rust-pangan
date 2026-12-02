@@ -10,6 +10,7 @@ use laravel::time::civil::Date;
 use crate::actions;
 use crate::config::pihps::Pihps;
 use crate::config::services::Admin;
+use crate::events::PricesImported;
 use crate::mail::{ImportIssue, PriceImportReport};
 use crate::models::{MarketType, Price, Region};
 
@@ -57,7 +58,21 @@ async fn import_missing(market_types: &[MarketType], admin_email: Option<&str>) 
             };
 
             match actions::prices::import(region, market_type, start, today).await {
-                Ok(import) => suspects.extend(import.suspects.iter().map(|suspect| issue(suspect.to_string()))),
+                Ok(import) => {
+                    suspects.extend(import.suspects.iter().map(|suspect| issue(suspect.to_string())));
+
+                    if let Some(date) = import.latest_new_date {
+                        let imported = PricesImported {
+                            region_id: region.id,
+                            market_type,
+                            date,
+                        };
+
+                        if let Err(error) = imported.dispatch().await {
+                            laravel::report(error);
+                        }
+                    }
+                }
                 Err(error) => {
                     tracing::warn!(region = region.id, %market_type, %error, "PIHPS import failed");
                     failures.push(issue(error.to_string()));

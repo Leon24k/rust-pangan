@@ -26,3 +26,12 @@ export interface WatchItem {
     commodity_id: number;
     market_type: number;
 }
+
+/** When to email about a watched commodity; `threshold_pct` arrives as decimal text such as `"15"`. */
+export interface AlertRule {
+    id: number;
+    direction: 'up' | 'down';
+    threshold_pct: string;
+    window_days: 1 | 5 | 20;
+    state: 'armed' | 'triggered';
+}

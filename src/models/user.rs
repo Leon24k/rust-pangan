@@ -2,6 +2,7 @@ use laravel::auth::{Authenticatable, MustVerifyEmail, RememberToken};
 use laravel::hash::PasswordHash;
 use laravel::mail::Address;
 use laravel::model::{Faker, IntoCreate, create, factory, model};
+use laravel::notification::ReceivesMail;
 use laravel::time::Timestamp;
 
 #[model]
@@ -15,13 +16,27 @@ pub struct User {
     pub password: PasswordHash,
     #[serde(skip)]
     pub remember_token: Option<RememberToken>,
+    #[default]
+    pub email_alerts: bool,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+}
+
+impl User {
+    pub fn receives_email_alerts(&self) -> bool {
+        self.email_alerts && self.email_verified_at.is_some()
+    }
 }
 
 impl From<&User> for Address {
     fn from(user: &User) -> Self {
         Address::new(&user.email).with_name(&user.name)
+    }
+}
+
+impl ReceivesMail for User {
+    fn mail_address(&self) -> Option<Address> {
+        Some(self.into())
     }
 }
 

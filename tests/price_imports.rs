@@ -1,7 +1,9 @@
 use app::actions::prices;
+use app::events::PricesImported;
 use app::jobs::ImportDailyPrices;
 use app::mail::PriceImportReport;
 use app::models::{Commodity, MarketType, Price, PriceSnapshot, Region, SnapshotStatus};
+use laravel::event;
 use laravel::http::client;
 use laravel::mail;
 use laravel::model::{create, row};
@@ -88,6 +90,25 @@ async fn the_daily_import_skips_regions_that_already_have_todays_prices(app: App
     assert_eq!(Price::query().count().await?, 147);
     assert_eq!(PriceSnapshot::query().count().await?, 1);
     mail.assert_nothing_sent();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_daily_import_announces_a_regions_new_prices(app: Application) -> laravel::Result<()> {
+    jakarta_pusat().await?;
+    let _http = client::fake().with("*GetGridDataDaerah*", GRID);
+    let events = event::fake().only::<PricesImported>();
+    app.travel_to(wednesday_evening_in_jakarta());
+
+    app.job(ImportDailyPrices).await.assert_succeeded();
+
+    events.assert_dispatched_times::<PricesImported>(1);
+    events.assert_dispatched_where::<PricesImported>(|imported| {
+        imported.region_id == 34
+            && imported.market_type == MarketType::Traditional
+            && imported.date == date(2026, 12, 1)
+    });
 
     Ok(())
 }

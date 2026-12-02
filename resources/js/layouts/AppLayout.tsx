@@ -63,6 +63,9 @@ function UserMenu({ name, email }: { name: string; email: string }) {
                     <p className="truncate font-medium">{name}</p>
                     <p className="truncate text-xs text-stone-500">{email}</p>
                 </div>
+                <Link href="/pengaturan" className="block w-full rounded-lg px-3 py-2 font-medium hover:bg-stone-50">
+                    Pengaturan
+                </Link>
                 <Link
                     href="/logout"
                     method="post"

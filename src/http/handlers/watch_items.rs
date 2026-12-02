@@ -1,3 +1,5 @@
+pub mod alert_rules;
+
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 
@@ -8,7 +10,7 @@ use laravel::prelude::*;
 use laravel::time::civil::Date;
 use serde::Serialize;
 
-use crate::models::{Commodity, MarketType, Price, Region, User, WatchItem, WatchItemPolicy};
+use crate::models::{AlertRule, Commodity, MarketType, Price, Region, User, WatchItem, WatchItemPolicy};
 use crate::support::pihps::CommodityId;
 use crate::support::prices::{self, Change, Series};
 
@@ -30,6 +32,7 @@ struct WatchedPrice {
     commodity: Commodity,
     latest: Option<LatestPrice>,
     weekly_change: Option<Change>,
+    alert_rules: Vec<AlertRule>,
 }
 
 #[derive(Serialize)]
@@ -48,7 +51,7 @@ struct Market {
 pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
     let mut items = WatchItem::query()
         .filter(WatchItem::is_owned_by(&user))
-        .with((WatchItem::region, WatchItem::commodity))
+        .with((WatchItem::region, WatchItem::commodity, WatchItem::alert_rules))
         .get()
         .await?;
     items.sort_by(|a, b| (&a.region.name, a.commodity.sort).cmp(&(&b.region.name, b.commodity.sort)));
@@ -64,6 +67,8 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
         .into_iter()
         .map(|item| {
             let market = &markets[&(item.region_id, item.market_type)];
+            let mut alert_rules = item.alert_rules.to_vec();
+            alert_rules.sort_by_key(|rule| rule.id);
 
             WatchedPrice {
                 id: item.id,
@@ -77,6 +82,7 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
                     .and_then(|series| prices::change_over(series, prices::WEEK)),
                 region: (*item.region).clone(),
                 commodity: (*item.commodity).clone(),
+                alert_rules,
             }
         })
         .collect();
@@ -84,15 +90,20 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
     Ok(inertia::render("WatchItems/Index", props! { watch_items }))
 }
 
-/// Watches a commodity in a city; watching it again changes nothing.
+/// Watches a commodity in a city with the default alert rule; watching it again changes nothing.
 pub async fn store(
     Authenticated(user): Authenticated<User>,
     Valid(input): Valid<NewWatchItem>,
 ) -> laravel::Result<Redirect> {
-    let created = create!(WatchItem {
-        user_id: user.id,
-        region_id: input.region_id,
-        commodity_id: input.commodity_id,
+    let created = db::transaction(async |_| {
+        let watch_item = create!(WatchItem {
+            user_id: user.id,
+            region_id: input.region_id,
+            commodity_id: input.commodity_id,
+        })
+        .await?;
+
+        AlertRule::create_default(&watch_item).await
     })
     .await;
 

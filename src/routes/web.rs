@@ -1,16 +1,20 @@
 use laravel::auth::{Authenticate, RedirectIfAuthenticated, RequireVerifiedEmail};
-use laravel::http::middleware::{PreventRequestForgery, Throttle};
+use laravel::http::middleware::{PreventRequestForgery, Throttle, ValidateSignature};
 use laravel::prelude::*;
 use laravel::routing::resource;
 
 use crate::http::handlers::auth::{
     email_verification_links, email_verifications, password_reset_links, password_resets, registrations, sessions,
 };
-use crate::http::handlers::{prices, regions, watch_items};
+use crate::http::handlers::watch_items::alert_rules;
+use crate::http::handlers::{prices, regions, settings, unsubscribes, watch_items};
 
 pub fn routes(route: &mut Router) {
     route.get("/", prices::index);
     resource!(regions::commodities::{show});
+    route
+        .get("/berhenti-langganan/{user}/{list}", unsubscribes::store)
+        .middleware(ValidateSignature);
 
     route.middleware(RedirectIfAuthenticated).group(|route| {
         route.get("/register", registrations::create);
@@ -45,6 +49,13 @@ pub fn routes(route: &mut Router) {
             route.get("/pantauan", watch_items::index);
             route.post("/pantauan", watch_items::store);
             route.delete("/pantauan/{watch_item}", watch_items::destroy);
+
+            route.post("/pantauan/{watch_item}/aturan", alert_rules::store);
+            route.put("/pantauan/{watch_item}/aturan/{alert_rule}", alert_rules::update);
+            route.delete("/pantauan/{watch_item}/aturan/{alert_rule}", alert_rules::destroy);
+
+            route.get("/pengaturan", settings::edit);
+            route.put("/pengaturan", settings::update);
         });
 
     route

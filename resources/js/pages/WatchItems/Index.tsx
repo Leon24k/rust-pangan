@@ -1,10 +1,11 @@
-import { Head, Link } from '@inertiajs/react';
+import { Head, Link, usePage } from '@inertiajs/react';
 
+import AlertRules from '@/components/AlertRules';
 import ChangeBadge from '@/components/ChangeBadge';
 import SourceNote from '@/components/SourceNote';
 import AppLayout from '@/layouts/AppLayout';
 import { formatDate, formatRupiah } from '@/lib/format';
-import type { Change, Commodity, Region } from '@/types/prices';
+import type { AlertRule, Change, Commodity, Region } from '@/types/prices';
 
 interface WatchedPrice {
     id: number;
@@ -12,9 +13,11 @@ interface WatchedPrice {
     commodity: Commodity;
     latest: { date: string; price_rupiah: number } | null;
     weekly_change: Change | null;
+    alert_rules: AlertRule[];
 }
 
 export default function Index({ watch_items }: { watch_items: WatchedPrice[] }) {
+    const { auth } = usePage().props;
     const latestDate = watch_items.reduce<string | null>(
         (latest, item) => (item.latest && (!latest || item.latest.date > latest) ? item.latest.date : latest),
         null,
@@ -26,7 +29,18 @@ export default function Index({ watch_items }: { watch_items: WatchedPrice[] }) 
 
             <header className="flex flex-col gap-1 px-4 pt-6 pb-4">
                 <h1 className="text-xl font-bold">Pantauan saya</h1>
-                <p className="text-sm text-stone-500">Harga terakhir dan perubahan 5 hari pasar terakhir.</p>
+                <p className="text-sm text-stone-500">
+                    Harga terakhir dan perubahan 5 hari pasar terakhir. Kami kirim email saat harga bergerak melewati
+                    batas Anda.
+                </p>
+                {auth.user && !auth.user.email_alerts && (
+                    <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                        Email peringatan sedang mati.{' '}
+                        <Link href="/pengaturan" className="font-semibold underline">
+                            Nyalakan di Pengaturan
+                        </Link>
+                    </p>
+                )}
             </header>
 
             <main className="flex flex-1 flex-col gap-4 px-4">
@@ -50,6 +64,7 @@ export default function Index({ watch_items }: { watch_items: WatchedPrice[] }) 
                                 {items.map((item) => (
                                     <li key={item.id}>
                                         <WatchedRow item={item} />
+                                        <AlertRules watchItemId={item.id} rules={item.alert_rules} />
                                     </li>
                                 ))}
                             </ul>

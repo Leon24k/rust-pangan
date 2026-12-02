@@ -6,6 +6,7 @@ use laravel::db;
 use laravel::model::{BelongsTo, model};
 use laravel::time::Timestamp;
 use laravel::time::civil::Date;
+use serde::{Deserialize, Serialize};
 
 use crate::models::{Commodity, PriceSnapshot, Region};
 use crate::support::pihps::CommodityId;
@@ -57,20 +58,42 @@ impl Price {
             .collect())
     }
 
+    /// The region's latest date with a reported price.
+    pub async fn latest_reported_date(region_id: i64, market_type: MarketType) -> laravel::Result<Option<Date>> {
+        Price::query()
+            .filter(
+                Price::region_id.eq(region_id)
+                    & Price::market_type.eq(market_type.code())
+                    & Price::is_suspect.eq(false),
+            )
+            .max(Price::date)
+            .await
+    }
+
     /// Each commodity's series over the region's last `trading_days` trading days.
     pub async fn recent_series(
         region_id: i64,
         market_type: MarketType,
         trading_days: i64,
     ) -> laravel::Result<HashMap<CommodityId, Series>> {
+        Self::series_until(region_id, market_type, Date::MAX, trading_days).await
+    }
+
+    /// Each commodity's series over the region's last `trading_days` trading days up to `until`.
+    pub async fn series_until(
+        region_id: i64,
+        market_type: MarketType,
+        until: Date,
+        trading_days: i64,
+    ) -> laravel::Result<HashMap<CommodityId, Series>> {
         let market_type = market_type.code();
 
         let rows = db::query!(
             "SELECT commodity_id, date, price_rupiah FROM reported_prices
-             WHERE region_id = {region_id} AND market_type = {market_type} AND date >= (
+             WHERE region_id = {region_id} AND market_type = {market_type} AND date <= {until} AND date >= (
                  SELECT min(date) FROM (
                      SELECT DISTINCT date FROM reported_prices
-                     WHERE region_id = {region_id} AND market_type = {market_type}
+                     WHERE region_id = {region_id} AND market_type = {market_type} AND date <= {until}
                      ORDER BY date DESC LIMIT {trading_days}
                  ) AS recent
              )"
@@ -146,7 +169,7 @@ struct DatedPrice {
 }
 
 /// PIHPS's `price_type_id`, stored as its number in `market_type` columns...
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum MarketType {
     Traditional = 1,
     Modern = 2,

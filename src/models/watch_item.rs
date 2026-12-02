@@ -1,9 +1,9 @@
 use laravel::auth::{Access, policy};
 use laravel::db::Condition;
-use laravel::model::{BelongsTo, model};
+use laravel::model::{BelongsTo, HasMany, model};
 use laravel::time::Timestamp;
 
-use crate::models::{Commodity, MarketType, Region, User};
+use crate::models::{AlertRule, Commodity, MarketType, Region, User};
 
 /// One region, commodity, and market a user keeps an eye on; a user's watchlist is all of theirs.
 #[model]
@@ -24,6 +24,8 @@ pub struct WatchItem {
     pub region: BelongsTo<Region>,
     #[belongs_to]
     pub commodity: BelongsTo<Commodity>,
+    #[has_many]
+    pub alert_rules: HasMany<AlertRule>,
 }
 
 impl WatchItem {
@@ -57,7 +59,18 @@ pub struct WatchItemPolicy;
 /// Another user's watch item answers as missing, so ids don't reveal whose items exist.
 #[policy]
 impl WatchItemPolicy {
+    /// Changing the item's alert rules.
+    pub fn update(user: &User, watch_item: &WatchItem) -> Access {
+        Self::owner_only(user, watch_item)
+    }
+
     pub fn delete(user: &User, watch_item: &WatchItem) -> Access {
+        Self::owner_only(user, watch_item)
+    }
+}
+
+impl WatchItemPolicy {
+    fn owner_only(user: &User, watch_item: &WatchItem) -> Access {
         if watch_item.user_id == user.id {
             Access::allow()
         } else {

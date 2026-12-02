@@ -1,8 +1,11 @@
 use laravel::event::{Event, listener};
 
-use crate::events::ExampleEvent;
+use crate::actions;
+use crate::events::PricesImported;
 
-#[listener]
-pub async fn handle_example(event: Event<ExampleEvent>) {
-    tracing::info!(id = event.id, "Example event received");
+#[listener(queued)]
+pub async fn evaluate_price_alerts(event: Event<PricesImported>) -> laravel::Result<()> {
+    actions::alerts::evaluate(event.region_id, event.market_type, event.date).await?;
+
+    Ok(())
 }
