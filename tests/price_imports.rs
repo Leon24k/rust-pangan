@@ -215,3 +215,66 @@ async fn replaying_an_older_snapshot_keeps_the_newer_prices(_app: Application) -
 
     Ok(())
 }
+
+async fn snapshot_of(region: &Region, body: String) -> laravel::Result<PriceSnapshot> {
+    create!(PriceSnapshot {
+        region_id: region.id,
+        market_type: MarketType::Traditional.code(),
+        start_date: date(2026, 11, 23),
+        end_date: date(2026, 12, 2),
+        http_status: 200,
+        body,
+        status: SnapshotStatus::Failed,
+        rows_imported: 0,
+        fetched_at: laravel::now(),
+    })
+    .await
+}
+
+async fn suspect_dates() -> laravel::Result<Vec<laravel::time::civil::Date>> {
+    Price::query()
+        .filter(Price::is_suspect.eq(true))
+        .order_by(Price::date.asc())
+        .pluck(Price::date)
+        .await
+}
+
+#[laravel::test]
+async fn replaying_a_snapshot_reports_no_new_suspects(_app: Application) -> laravel::Result<()> {
+    let region = jakarta_pusat().await?;
+    let typo = GRID.replacen(r#""25/11/2026":"15,050""#, r#""25/11/2026":"1,505""#, 1);
+    let snapshot = snapshot_of(&region, typo).await?;
+
+    let first = prices::reparse(snapshot.clone()).await?;
+    let again = prices::reparse(snapshot).await?;
+
+    assert_eq!(first.suspects.len(), 1);
+    assert!(again.suspects.is_empty());
+    assert_eq!(suspect_dates().await?, [date(2026, 11, 25)]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_provisional_suspect_clears_once_the_next_day_keeps_the_level(_app: Application) -> laravel::Result<()> {
+    let region = jakarta_pusat().await?;
+    let jumped = GRID.replacen(r#""01/12/2026":"15,050""#, r#""01/12/2026":"45,150""#, 1);
+    let confirmed = GRID.replacen(
+        r#""01/12/2026":"15,050","02/12/2026":"-""#,
+        r#""01/12/2026":"45,150","02/12/2026":"45,150""#,
+        1,
+    );
+    let today = snapshot_of(&region, jumped).await?;
+    let tomorrow = snapshot_of(&region, confirmed).await?;
+
+    let provisional = prices::reparse(today).await?;
+    assert_eq!(provisional.suspects.len(), 1);
+    assert_eq!(suspect_dates().await?, [date(2026, 12, 1)]);
+
+    let decided = prices::reparse(tomorrow).await?;
+    assert!(decided.suspects.is_empty());
+    assert_eq!(suspect_dates().await?, []);
+    assert_eq!(decided.latest_new_date, Some(date(2026, 12, 2)));
+
+    Ok(())
+}

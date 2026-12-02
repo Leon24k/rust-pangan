@@ -29,8 +29,9 @@ impl Mailable for PriceImportReport {
         if !self.suspects.is_empty() {
             sections.push(format!(
                 "Warning: these prices are at least PIHPS_SUSPECT_RATIO times above or below their \
-                 series' last trusted price, so they were stored as suspect and hidden from users. \
-                 Check them against PIHPS.\n\n{}",
+                 series' last trusted price and the next price came back (or hasn't been reported \
+                 yet), so they were newly stored as suspect and hidden from users. Check them \
+                 against PIHPS.\n\n{}",
                 list(&self.suspects)
             ));
         }

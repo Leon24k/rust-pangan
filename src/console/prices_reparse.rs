@@ -7,8 +7,11 @@ use crate::models::{PriceSnapshot, SnapshotStatus};
 #[command("prices:reparse")]
 async fn reparse(
     /// Replay every failed snapshot, oldest first.
-    #[arg(long, required_unless_present = "snapshot")]
+    #[arg(long, required_unless_present_any = ["snapshot", "all"])]
     failed: bool,
+    /// Replay every snapshot in date order, such as after changing how suspect prices are found.
+    #[arg(long, conflicts_with_all = ["failed", "snapshot"])]
+    all: bool,
     /// Replay this one snapshot.
     #[arg(long, conflicts_with = "failed")]
     snapshot: Option<i64>,
@@ -23,7 +26,14 @@ async fn reparse(
                 .get()
                 .await?
         }
-        None => unreachable!("clap requires `--failed` or `--snapshot`"),
+        None if all => {
+            PriceSnapshot::query()
+                .order_by(PriceSnapshot::start_date.asc())
+                .order_by(PriceSnapshot::id.asc())
+                .get()
+                .await?
+        }
+        None => unreachable!("clap requires `--failed`, `--all`, or `--snapshot`"),
     };
 
     let mut failed = 0;
@@ -39,7 +49,7 @@ async fn reparse(
                 ));
 
                 for suspect in &import.suspects {
-                    console.warn(format!("Snapshot #{id}: suspect price {suspect}"));
+                    console.warn(format!("Snapshot #{id}: newly suspect price {suspect}"));
                 }
             }
             Err(error) => {

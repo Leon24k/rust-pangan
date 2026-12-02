@@ -103,7 +103,7 @@ fn unrecognized_responses_fail_loudly() {
 }
 
 #[laravel::test]
-fn a_lone_typo_flags_only_itself() {
+fn a_lone_typo_that_reverts_flags_only_itself() {
     let prices = [
         price(9, date(2026, 11, 24), 170_000),
         price(9, date(2026, 11, 25), 17_000),
@@ -111,7 +111,7 @@ fn a_lone_typo_flags_only_itself() {
     ];
     let trusted = HashMap::from([(9, 170_000)]);
 
-    let suspects = suspects(&prices, &trusted, 3.0);
+    let suspects = suspects(&prices, &trusted, &HashMap::new(), 3.0);
 
     assert_eq!(suspects.len(), 1);
     assert_eq!(
@@ -129,7 +129,7 @@ fn a_real_chili_spike_is_not_suspect() {
     ];
     let trusted = HashMap::from([(16, 62_500)]);
 
-    assert_eq!(suspects(&prices, &trusted, 3.0), []);
+    assert_eq!(suspects(&prices, &trusted, &HashMap::new(), 3.0), []);
 }
 
 #[laravel::test]
@@ -141,11 +141,66 @@ fn the_first_trusted_price_comes_from_the_batch_when_none_is_stored() {
     ];
     let trusted = HashMap::from([(16, 75_000)]);
 
-    let suspects = suspects(&prices, &trusted, 3.0);
+    let suspects = suspects(&prices, &trusted, &HashMap::new(), 3.0);
 
     let flagged: Vec<_> = suspects
         .iter()
         .map(|suspect| (suspect.commodity_id, suspect.date))
         .collect();
     assert_eq!(flagged, [(1, date(2026, 11, 24)), (16, date(2026, 11, 23))]);
+}
+
+#[laravel::test]
+fn a_lasting_3x_shift_flags_nothing() {
+    let prices = [
+        price(9, date(2026, 11, 24), 10_000),
+        price(9, date(2026, 11, 25), 30_000),
+        price(9, date(2026, 11, 26), 30_000),
+    ];
+
+    assert_eq!(suspects(&prices, &HashMap::new(), &HashMap::new(), 3.0), []);
+}
+
+#[laravel::test]
+fn a_typo_as_the_first_price_does_not_flag_the_prices_after_it() {
+    let prices = [
+        price(9, date(2026, 11, 23), 17_000),
+        price(9, date(2026, 11, 24), 170_000),
+        price(9, date(2026, 11, 25), 171_000),
+        price(9, date(2026, 11, 26), 170_000),
+    ];
+
+    assert_eq!(suspects(&prices, &HashMap::new(), &HashMap::new(), 3.0), []);
+}
+
+#[laravel::test]
+fn the_latest_far_off_price_is_flagged_until_the_next_day_confirms_it() {
+    let today = [
+        price(9, date(2026, 11, 24), 10_000),
+        price(9, date(2026, 11, 25), 30_000),
+    ];
+    let tomorrow = [
+        price(9, date(2026, 11, 24), 10_000),
+        price(9, date(2026, 11, 25), 30_000),
+        price(9, date(2026, 11, 26), 30_500),
+    ];
+
+    let provisional = suspects(&today, &HashMap::new(), &HashMap::new(), 3.0);
+    assert_eq!(
+        provisional.iter().map(|suspect| suspect.date).collect::<Vec<_>>(),
+        [date(2026, 11, 25)]
+    );
+    assert_eq!(suspects(&tomorrow, &HashMap::new(), &HashMap::new(), 3.0), []);
+}
+
+#[laravel::test]
+fn a_stored_price_after_the_batch_decides_its_last_price() {
+    let prices = [price(9, date(2026, 8, 29), 10_000), price(9, date(2026, 8, 30), 30_000)];
+
+    let persisted = suspects(&prices, &HashMap::new(), &HashMap::from([(9, 31_000)]), 3.0);
+    let reverted = suspects(&prices, &HashMap::new(), &HashMap::from([(9, 10_500)]), 3.0);
+
+    assert_eq!(persisted, []);
+    assert_eq!(reverted.len(), 1);
+    assert_eq!((reverted[0].date, reverted[0].trusted), (date(2026, 8, 30), 10_000));
 }

@@ -18,11 +18,13 @@ pub enum ImportError {
     HttpStatus(i32),
 }
 
-/// An imported snapshot and the suspect prices it stored, which users won't see.
+/// An imported snapshot, the prices it newly flagged as suspect (which users won't see), and the
+/// latest date it added a reported price for.
 #[derive(Debug)]
 pub struct Import {
     pub snapshot: PriceSnapshot,
     pub suspects: Vec<SuspectPrice>,
+    pub latest_new_date: Option<Date>,
 }
 
 #[derive(Debug)]
@@ -85,19 +87,20 @@ pub async fn import(region: &Region, market_type: MarketType, start: Date, end: 
 /// Imports a snapshot's stored body again, such as after fixing the parser.
 pub async fn reparse(mut snapshot: PriceSnapshot) -> laravel::Result<Import> {
     let imported = db::transaction(async |_| {
-        let (rows_imported, suspects) = store(&snapshot).await?;
+        let stored = store(&snapshot).await?;
 
         let mut imported = snapshot.clone();
         update!(imported {
             status: SnapshotStatus::Imported,
             error: None::<String>,
-            rows_imported,
+            rows_imported: stored.rows,
         })
         .await?;
 
         Ok(Import {
             snapshot: imported,
-            suspects,
+            suspects: stored.suspects,
+            latest_new_date: stored.latest_new_date,
         })
     })
     .await;
@@ -189,7 +192,22 @@ pub async fn sync_reference() -> laravel::Result<ReferenceCounts> {
     })
 }
 
-async fn store(snapshot: &PriceSnapshot) -> laravel::Result<(i32, Vec<SuspectPrice>)> {
+struct Stored {
+    rows: i32,
+    suspects: Vec<SuspectPrice>,
+    latest_new_date: Option<Date>,
+}
+
+/// A price row the upsert wrote, with its suspect flag before the write (`None` for a new row).
+#[derive(db::FromRow)]
+struct Written {
+    commodity_id: i64,
+    date: Date,
+    is_suspect: bool,
+    was_suspect: Option<bool>,
+}
+
+async fn store(snapshot: &PriceSnapshot) -> laravel::Result<Stored> {
     if snapshot.http_status != 200 {
         return Err(ImportError::HttpStatus(snapshot.http_status).into());
     }
@@ -202,27 +220,48 @@ async fn store(snapshot: &PriceSnapshot) -> laravel::Result<(i32, Vec<SuspectPri
 
     let prices = pihps::parse_grid(&snapshot.body, &commodities)?;
     let trusted = trusted_prices(snapshot).await?;
+    let next = next_prices(snapshot).await?;
     let ratio = laravel::config().section::<Pihps>().suspect_ratio;
-    let suspects = pihps::suspects(&prices, &trusted, ratio);
+    let suspects = pihps::suspects(&prices, &trusted, &next, ratio);
     let suspect_keys: HashSet<_> = suspects
         .iter()
         .map(|suspect| (suspect.commodity_id, suspect.date))
         .collect();
 
+    let mut written = Vec::new();
     for chunk in prices.chunks(UPSERT_CHUNK) {
-        upsert(snapshot, chunk, &suspect_keys).await?;
+        written.extend(upsert(snapshot, chunk, &suspect_keys).await?);
     }
 
-    Ok((i32::try_from(prices.len())?, describe(suspects, &commodities)))
+    let newly_suspect: HashSet<_> = written
+        .iter()
+        .filter(|row| row.is_suspect && row.was_suspect != Some(true))
+        .map(|row| (row.commodity_id, row.date))
+        .collect();
+    let latest_new_date = written
+        .iter()
+        .filter(|row| row.was_suspect.is_none() && !row.is_suspect)
+        .map(|row| row.date)
+        .max();
+    let suspects = suspects
+        .into_iter()
+        .filter(|suspect| newly_suspect.contains(&(suspect.commodity_id, suspect.date)))
+        .collect();
+
+    Ok(Stored {
+        rows: i32::try_from(prices.len())?,
+        suspects: describe(suspects, &commodities),
+        latest_new_date,
+    })
 }
 
 /// Writes the snapshot's prices, keeping any stored price that came from a newer snapshot so
-/// replaying an old snapshot can't undo BI's later revisions.
+/// replaying an old snapshot can't undo BI's later revisions, and returns the rows it wrote.
 async fn upsert(
     snapshot: &PriceSnapshot,
     prices: &[ParsedPrice],
     suspects: &HashSet<(CommodityId, Date)>,
-) -> laravel::Result<()> {
+) -> laravel::Result<Vec<Written>> {
     struct Row {
         commodity_id: CommodityId,
         date: Date,
@@ -242,29 +281,35 @@ async fn upsert(
     let (region_id, market_type, snapshot_id) = (snapshot.region_id, snapshot.market_type, snapshot.id);
     let now = laravel::now().timestamp();
 
+    // Every part of one statement reads the table as it was before the insert...
     db::query!(
-        "INSERT INTO prices (region_id, commodity_id, market_type, date, price_rupiah, is_suspect, snapshot_id, created_at, updated_at)
-         SELECT {region_id}, incoming.commodity_id, {market_type}, incoming.date, incoming.price_rupiah, incoming.is_suspect, {snapshot_id}, {now}, {now}
-         FROM (VALUES {...rows(commodity_id, date, price_rupiah, is_suspect)}) AS incoming (commodity_id, date, price_rupiah, is_suspect)
-         ON CONFLICT (region_id, commodity_id, market_type, date) DO UPDATE
-         SET price_rupiah = EXCLUDED.price_rupiah, is_suspect = EXCLUDED.is_suspect, snapshot_id = EXCLUDED.snapshot_id,
-             updated_at = EXCLUDED.updated_at
-         WHERE prices.snapshot_id <= EXCLUDED.snapshot_id"
+        "WITH incoming (commodity_id, date, price_rupiah, is_suspect) AS (
+             VALUES {...rows(commodity_id, date, price_rupiah, is_suspect)}
+         ),
+         previous AS (
+             SELECT prices.commodity_id, prices.date, prices.is_suspect FROM prices
+             JOIN incoming USING (commodity_id, date)
+             WHERE prices.region_id = {region_id} AND prices.market_type = {market_type}
+         ),
+         written AS (
+             INSERT INTO prices (region_id, commodity_id, market_type, date, price_rupiah, is_suspect, snapshot_id, created_at, updated_at)
+             SELECT {region_id}, incoming.commodity_id, {market_type}, incoming.date, incoming.price_rupiah, incoming.is_suspect, {snapshot_id}, {now}, {now}
+             FROM incoming
+             ON CONFLICT (region_id, commodity_id, market_type, date) DO UPDATE
+             SET price_rupiah = EXCLUDED.price_rupiah, is_suspect = EXCLUDED.is_suspect, snapshot_id = EXCLUDED.snapshot_id,
+                 updated_at = EXCLUDED.updated_at
+             WHERE prices.snapshot_id <= EXCLUDED.snapshot_id
+             RETURNING commodity_id, date, is_suspect
+         )
+         SELECT written.commodity_id, written.date, written.is_suspect, previous.is_suspect AS was_suspect
+         FROM written LEFT JOIN previous USING (commodity_id, date)"
     )
-    .insert()
-    .await?;
-
-    Ok(())
+    .insert_returning_all_as::<Written>()
+    .await
 }
 
 /// Each commodity's latest non-suspect price before the snapshot's window, in the same series.
 async fn trusted_prices(snapshot: &PriceSnapshot) -> laravel::Result<HashMap<CommodityId, i64>> {
-    #[derive(db::FromRow)]
-    struct Latest {
-        commodity_id: i64,
-        price_rupiah: i64,
-    }
-
     let (region_id, market_type, start) = (snapshot.region_id, snapshot.market_type, snapshot.start_date);
 
     let latest = db::query!(
@@ -272,13 +317,38 @@ async fn trusted_prices(snapshot: &PriceSnapshot) -> laravel::Result<HashMap<Com
          WHERE region_id = {region_id} AND market_type = {market_type} AND date < {start}
          ORDER BY commodity_id, date DESC"
     )
-    .select_as::<Latest>()
+    .select_as::<SeriesPrice>()
     .await?;
 
     Ok(latest
         .into_iter()
         .map(|row| (row.commodity_id, row.price_rupiah))
         .collect())
+}
+
+/// Each commodity's first stored price after the snapshot's window, suspect or not, so replaying
+/// an older snapshot can tell whether its last price reverted.
+async fn next_prices(snapshot: &PriceSnapshot) -> laravel::Result<HashMap<CommodityId, i64>> {
+    let (region_id, market_type, end) = (snapshot.region_id, snapshot.market_type, snapshot.end_date);
+
+    let next = db::query!(
+        "SELECT DISTINCT ON (commodity_id) commodity_id, price_rupiah FROM prices
+         WHERE region_id = {region_id} AND market_type = {market_type} AND date > {end}
+         ORDER BY commodity_id, date ASC"
+    )
+    .select_as::<SeriesPrice>()
+    .await?;
+
+    Ok(next
+        .into_iter()
+        .map(|row| (row.commodity_id, row.price_rupiah))
+        .collect())
+}
+
+#[derive(db::FromRow)]
+struct SeriesPrice {
+    commodity_id: i64,
+    price_rupiah: i64,
 }
 
 fn describe(suspects: Vec<Suspect>, commodities: &HashMap<String, CommodityId>) -> Vec<SuspectPrice> {

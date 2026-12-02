@@ -39,8 +39,8 @@ pub enum ParseError {
     NoCommodityRows,
 }
 
-/// A price at least the suspect ratio above or below its series' last trusted price, such as a
-/// 10x typo; it's stored but treated as missing.
+/// A price at least the suspect ratio above or below its series' last trusted price that the next
+/// price reverts, such as a 10x typo; it's stored but treated as missing.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Suspect {
     pub commodity_id: CommodityId,
@@ -110,39 +110,54 @@ pub fn parse_grid(body: &str, commodities: &HashMap<String, CommodityId>) -> Res
 }
 
 /// Flags each price that is `ratio` times (3.0 = 3x) or more above or below the series' last
-/// trusted price, taken from earlier dates in `prices` or else from `trusted`. A suspect price
-/// never becomes the trusted one, so a lone typo flags only itself.
-pub fn suspects(prices: &[ParsedPrice], trusted: &HashMap<CommodityId, i64>, ratio: f64) -> Vec<Suspect> {
-    let mut series: Vec<&ParsedPrice> = prices.iter().collect();
-    series.sort_by_key(|price| (price.commodity_id, price.date));
+/// trusted price when the next price comes back within `ratio` of that trusted price. When the
+/// next price stays at the new level, the move is real and becomes the trusted price. A series'
+/// latest price has no next yet, so it's flagged provisionally and the next import decides it.
+///
+/// The trusted price before `prices` comes from `trusted`, and the price after them from `next`.
+pub fn suspects(
+    prices: &[ParsedPrice],
+    trusted: &HashMap<CommodityId, i64>,
+    next: &HashMap<CommodityId, i64>,
+    ratio: f64,
+) -> Vec<Suspect> {
+    let mut sorted: Vec<&ParsedPrice> = prices.iter().collect();
+    sorted.sort_by_key(|price| (price.commodity_id, price.date));
 
-    let mut trusted = trusted.clone();
     let mut suspects = Vec::new();
 
-    for price in series {
-        if let Some(&before) = trusted.get(&price.commodity_id) {
-            let (low, high) = if before < price.price_rupiah {
-                (before, price.price_rupiah)
-            } else {
-                (price.price_rupiah, before)
+    for series in sorted.chunk_by(|a, b| a.commodity_id == b.commodity_id) {
+        let commodity_id = series[0].commodity_id;
+        let mut last_trusted = trusted.get(&commodity_id).copied();
+
+        for (index, price) in series.iter().enumerate() {
+            let Some(before) = last_trusted.filter(|&before| is_far(before, price.price_rupiah, ratio)) else {
+                last_trusted = Some(price.price_rupiah);
+                continue;
             };
 
-            if high as f64 / low as f64 >= ratio {
-                suspects.push(Suspect {
-                    commodity_id: price.commodity_id,
+            let following = series
+                .get(index + 1)
+                .map(|price| price.price_rupiah)
+                .or_else(|| next.get(&commodity_id).copied());
+
+            match following {
+                Some(following) if is_far(before, following, ratio) => last_trusted = Some(price.price_rupiah),
+                _ => suspects.push(Suspect {
+                    commodity_id,
                     date: price.date,
                     trusted: before,
                     price_rupiah: price.price_rupiah,
-                });
-
-                continue;
+                }),
             }
         }
-
-        trusted.insert(price.commodity_id, price.price_rupiah);
     }
 
     suspects
+}
+
+fn is_far(from: i64, to: i64, ratio: f64) -> bool {
+    from.max(to) as f64 / from.min(to) as f64 >= ratio
 }
 
 fn row_prices(
