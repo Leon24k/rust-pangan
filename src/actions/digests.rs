@@ -6,6 +6,7 @@ use laravel::notification;
 use laravel::prelude::*;
 use laravel::time::civil::Date;
 
+use crate::config::telegram::TelegramBot;
 use crate::models::{Commodity, MarketType, Price, User, WatchItem};
 use crate::notifications::{CityDigest, CommodityChange, WatchedChange, WeeklyDigest};
 use crate::support::pihps::{CommodityId, PIHPS_TIME_ZONE};
@@ -23,14 +24,18 @@ struct CityWeek {
     fallers: Vec<CommodityChange>,
 }
 
-/// Queues this week's digest for every user who wants one and watches something, or only for
-/// `only_user`, and returns how many were queued. Each user gets at most one per week (Monday
-/// to Sunday in Jakarta), however often this runs.
+/// Queues this week's digest for every user who wants one by email or Telegram and watches
+/// something, or only for `only_user`, and returns how many were queued. Each user gets at most
+/// one per week (Monday to Sunday in Jakarta), however often this runs.
 pub async fn send_weekly(only_user: Option<i64>) -> laravel::Result<usize> {
     let today = laravel::now().in_tz(PIHPS_TIME_ZONE)?.date();
     let week_start = today.minus(i64::from(today.weekday().to_monday_zero_offset()).days());
 
-    let mut users = User::query().filter(User::weekly_digest.eq(true) & User::email_verified_at.is_not_null());
+    let mut wants_digest = User::weekly_digest.eq(true) & User::email_verified_at.is_not_null();
+    if laravel::config().section::<TelegramBot>().is_enabled() {
+        wants_digest |= User::telegram_chat_id.is_not_null() & User::telegram_alerts.eq(true);
+    }
+    let mut users = User::query().filter(wants_digest);
     if let Some(id) = only_user {
         users = users.filter(User::id.eq(id));
     }

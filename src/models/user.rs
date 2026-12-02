@@ -2,8 +2,11 @@ use laravel::auth::{Authenticatable, MustVerifyEmail, RememberToken};
 use laravel::hash::PasswordHash;
 use laravel::mail::Address;
 use laravel::model::{Faker, IntoCreate, create, factory, model, update};
-use laravel::notification::ReceivesMail;
+use laravel::notification::{Receives, ReceivesMail};
 use laravel::time::Timestamp;
+
+use crate::config::telegram::TelegramBot;
+use crate::notifications::Telegram;
 
 #[model]
 #[derive(Authenticatable, MustVerifyEmail)]
@@ -37,6 +40,13 @@ impl User {
         self.weekly_digest && self.email_verified_at.is_some()
     }
 
+    /// Alerts and digests both go to a linked chat while the user keeps Telegram on.
+    pub fn receives_telegram(&self) -> bool {
+        self.telegram_chat_id.is_some()
+            && self.telegram_alerts
+            && laravel::config().section::<TelegramBot>().is_enabled()
+    }
+
     /// Unlinks the chat from whichever account it belongs to, returning whether one had it.
     pub async fn unlink_telegram_chat(chat_id: i64) -> laravel::Result<bool> {
         let unlinked = update!(User::query().filter(User::telegram_chat_id.eq(chat_id)) {
@@ -57,6 +67,12 @@ impl From<&User> for Address {
 impl ReceivesMail for User {
     fn mail_address(&self) -> Option<Address> {
         Some(self.into())
+    }
+}
+
+impl Receives<Telegram> for User {
+    fn route(&self) -> Option<i64> {
+        self.telegram_chat_id
     }
 }
 

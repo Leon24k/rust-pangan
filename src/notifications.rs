@@ -1,9 +1,13 @@
+mod telegram;
+
 use laravel::notification;
 use laravel::notification::{Mail, Selected};
 use laravel::time::civil::Date;
 
+pub use self::telegram::{Telegram, TelegramMessage};
 use crate::mail::{PriceAlertEmail, WeeklyDigestEmail};
 use crate::models::{Commodity, Direction, MarketType, Region, User};
+use crate::support::indonesian;
 use crate::support::prices::Change;
 
 /// The rules of one user's that fired in one region's market on one date.
@@ -24,6 +28,24 @@ pub struct PriceMove {
     pub change: Change,
 }
 
+impl PriceMove {
+    /// `naik 18% dalam 5 hari bursa, Rp63.500 -> Rp74.900`.
+    pub fn summary(&self) -> String {
+        let verb = match self.direction {
+            Direction::Up => "naik",
+            Direction::Down => "turun",
+        };
+
+        format!(
+            "{verb} {} dalam {} hari bursa, {} -> {}",
+            indonesian::percent(self.change.pct),
+            self.window_days,
+            indonesian::rupiah(self.change.from),
+            indonesian::rupiah(self.change.to),
+        )
+    }
+}
+
 #[notification]
 impl PriceAlert {
     fn mail(&self, user: &User) -> PriceAlertEmail {
@@ -33,9 +55,17 @@ impl PriceAlert {
         }
     }
 
+    #[via(Telegram)]
+    fn telegram(&self, _user: &User) -> laravel::Result<TelegramMessage> {
+        telegram::price_alert(self)
+    }
+
     fn channels(&self, user: &User, channels: &mut Selected<Self, User>) {
         if user.receives_email_alerts() {
             channels.add(Mail);
+        }
+        if user.receives_telegram() {
+            channels.add(Telegram);
         }
     }
 }
@@ -70,6 +100,17 @@ pub struct WatchedChange {
     pub change: Option<Change>,
 }
 
+impl WatchedChange {
+    /// `naik 18%, Rp63.500 -> Rp74.900`, or why there's nothing to compare.
+    pub fn summary(&self) -> String {
+        match (self.change, self.latest_price) {
+            (Some(change), _) => indonesian::movement(&change),
+            (None, Some(price)) => format!("{} (belum cukup data untuk dibandingkan)", indonesian::rupiah(price)),
+            (None, None) => "belum ada harga minggu ini".to_owned(),
+        }
+    }
+}
+
 #[notification]
 impl WeeklyDigest {
     fn mail(&self, user: &User) -> WeeklyDigestEmail {
@@ -79,9 +120,17 @@ impl WeeklyDigest {
         }
     }
 
+    #[via(Telegram)]
+    fn telegram(&self, _user: &User) -> laravel::Result<TelegramMessage> {
+        telegram::weekly_digest(self)
+    }
+
     fn channels(&self, user: &User, channels: &mut Selected<Self, User>) {
         if user.receives_email_digest() {
             channels.add(Mail);
+        }
+        if user.receives_telegram() {
+            channels.add(Telegram);
         }
     }
 }

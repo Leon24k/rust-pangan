@@ -4,7 +4,7 @@ use laravel::url;
 
 use crate::http::handlers::unsubscribes::{self, EmailList};
 use crate::http::handlers::{regions, watch_items};
-use crate::models::{Direction, User};
+use crate::models::User;
 use crate::notifications::{PriceAlert, PriceMove};
 use crate::support::indonesian;
 
@@ -50,17 +50,5 @@ impl Mailable for PriceAlertEmail {
 
 /// `Cabai Rawit Merah naik 18% dalam 5 hari bursa, Rp63.500 -> Rp74.900`.
 fn sentence(price_move: &PriceMove) -> String {
-    let verb = match price_move.direction {
-        Direction::Up => "naik",
-        Direction::Down => "turun",
-    };
-
-    format!(
-        "{} {verb} {} dalam {} hari bursa, {} -> {}",
-        price_move.commodity.name,
-        indonesian::percent(price_move.change.pct),
-        price_move.window_days,
-        indonesian::rupiah(price_move.change.from),
-        indonesian::rupiah(price_move.change.to),
-    )
+    format!("{} {}", price_move.commodity.name, price_move.summary())
 }

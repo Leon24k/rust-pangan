@@ -7,7 +7,6 @@ use crate::http::handlers::{prices, watch_items};
 use crate::models::User;
 use crate::notifications::{CityDigest, CommodityChange, WatchedChange, WeeklyDigest};
 use crate::support::indonesian;
-use crate::support::prices::Change;
 
 /// The email side of a [`WeeklyDigest`], in plain text like the price alerts.
 pub struct WeeklyDigestEmail {
@@ -67,35 +66,17 @@ fn ranked(changes: &[CommodityChange], empty: &str) -> String {
     changes
         .iter()
         .zip(1..)
-        .map(|(ranked, rank)| format!("{rank}. {} {}", ranked.commodity.name, movement(&ranked.change)))
+        .map(|(ranked, rank)| {
+            format!(
+                "{rank}. {} {}",
+                ranked.commodity.name,
+                indonesian::movement(&ranked.change)
+            )
+        })
         .collect::<Vec<_>>()
         .join("\n")
 }
 
 fn watched_line(watched: &WatchedChange) -> String {
-    match (watched.change, watched.latest_price) {
-        (Some(change), _) => format!("- {} {}", watched.commodity.name, movement(&change)),
-        (None, Some(price)) => format!(
-            "- {} {} (belum cukup data untuk dibandingkan)",
-            watched.commodity.name,
-            indonesian::rupiah(price)
-        ),
-        (None, None) => format!("- {} belum ada harga minggu ini", watched.commodity.name),
-    }
-}
-
-/// `naik 18%, Rp63.500 -> Rp74.900`, or `tetap Rp15.050`.
-fn movement(change: &Change) -> String {
-    let verb = match change.to.cmp(&change.from) {
-        std::cmp::Ordering::Greater => "naik",
-        std::cmp::Ordering::Less => "turun",
-        std::cmp::Ordering::Equal => return format!("tetap {}", indonesian::rupiah(change.to)),
-    };
-
-    format!(
-        "{verb} {}, {} -> {}",
-        indonesian::percent(change.pct),
-        indonesian::rupiah(change.from),
-        indonesian::rupiah(change.to)
-    )
+    format!("- {} {}", watched.commodity.name, watched.summary())
 }

@@ -3,12 +3,17 @@ mod common;
 use std::time::Duration;
 
 use app::actions;
-use app::models::{TelegramLinkToken, User};
+use app::events::PricesImported;
+use app::jobs::SendWeeklyDigests;
+use app::mail::{PriceAlertEmail, WeeklyDigestEmail};
+use app::models::{MarketType, TelegramLinkToken, User};
 use laravel::http::client::{self, HttpFake, Request};
+use laravel::mail;
 use laravel::model::update;
 use laravel::rate_limit::TooManyAttempts;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
+use laravel::time::civil::date;
 use serde_json::Value;
 
 use common::{commodity, jakarta_pusat, record, watch};
@@ -66,6 +71,14 @@ fn sent_messages(http: &HttpFake) -> Vec<(i64, String)> {
             )
         })
         .collect()
+}
+
+fn imported() -> PricesImported {
+    PricesImported {
+        region_id: 34,
+        market_type: MarketType::Traditional,
+        date: date(2026, 12, 1),
+    }
 }
 
 #[laravel::test(app = telegram_app)]
@@ -221,6 +234,111 @@ async fn pantauan_replies_with_the_watched_prices(app: Application) -> laravel::
 }
 
 #[laravel::test(app = telegram_app)]
+async fn a_fired_rule_reaches_email_and_the_linked_chat(app: Application) -> laravel::Result<()> {
+    let jakarta = jakarta_pusat().await?;
+    let cabai = commodity(16, "Cabai Rawit Merah").await?;
+    record(&jakarta, &cabai, [63_500, 64_000, 64_000, 65_000, 66_000, 74_900]).await?;
+    let linked = User::factory().with_telegram(CHAT).create().await?;
+    let unlinked = User::factory().create().await?;
+    watch(&linked, &jakarta, &cabai).await?;
+    watch(&unlinked, &jakarta, &cabai).await?;
+    let mail = mail::fake();
+    let http = telegram_ok();
+
+    imported().dispatch().await?;
+
+    mail.assert_queued_where::<PriceAlertEmail>(|email| email.has_to(&linked.email));
+    mail.assert_queued_where::<PriceAlertEmail>(|email| email.has_to(&unlinked.email));
+    let [(chat_id, text)] = sent_messages(&http).try_into().unwrap();
+    assert_eq!(chat_id, CHAT);
+    assert!(
+        text.starts_with("<b>Harga bergerak di Kota Jakarta Pusat</b>"),
+        "{text}"
+    );
+    assert!(
+        text.contains("• <b>Cabai Rawit Merah</b> naik 18% dalam 5 hari bursa, Rp63.500 -&gt; Rp74.900"),
+        "{text}"
+    );
+    assert!(text.contains("/regions/34/commodities/16\">Lihat grafik</a>"), "{text}");
+    app.assert_database_count("alert_events", 2).await;
+
+    Ok(())
+}
+
+#[laravel::test(app = telegram_app)]
+async fn telegram_alerts_follow_their_own_switch_not_the_email_one(_app: Application) -> laravel::Result<()> {
+    let jakarta = jakarta_pusat().await?;
+    let cabai = commodity(16, "Cabai Rawit Merah").await?;
+    record(&jakarta, &cabai, [63_500, 64_000, 64_000, 65_000, 66_000, 74_900]).await?;
+    let mut chat_only = User::factory().with_telegram(CHAT).create().await?;
+    update!(chat_only { email_alerts: false }).await?;
+    let mut email_only = User::factory().with_telegram(777_002).create().await?;
+    update!(email_only { telegram_alerts: false }).await?;
+    watch(&chat_only, &jakarta, &cabai).await?;
+    watch(&email_only, &jakarta, &cabai).await?;
+    let mail = mail::fake();
+    let http = telegram_ok();
+
+    imported().dispatch().await?;
+
+    assert_eq!(mail.queued::<PriceAlertEmail>().len(), 1);
+    mail.assert_queued_where::<PriceAlertEmail>(|email| email.has_to(&email_only.email));
+    let [(chat_id, _)] = sent_messages(&http).try_into().unwrap();
+    assert_eq!(chat_id, CHAT);
+
+    Ok(())
+}
+
+#[laravel::test(app = telegram_app)]
+async fn names_are_escaped_for_telegrams_html(_app: Application) -> laravel::Result<()> {
+    let jakarta = jakarta_pusat().await?;
+    let odd = commodity(16, "Cabai <Rawit> & \"Merah\"").await?;
+    record(&jakarta, &odd, [63_500, 64_000, 64_000, 65_000, 66_000, 74_900]).await?;
+    let user = User::factory().with_telegram(CHAT).create().await?;
+    watch(&user, &jakarta, &odd).await?;
+    let _mail = mail::fake();
+    let http = telegram_ok();
+
+    imported().dispatch().await?;
+
+    let [(_, text)] = sent_messages(&http).try_into().unwrap();
+    assert!(
+        text.contains("<b>Cabai &lt;Rawit&gt; &amp; &quot;Merah&quot;</b> naik 18%"),
+        "{text}"
+    );
+    assert!(!text.contains("<Rawit>"), "{text}");
+
+    Ok(())
+}
+
+#[laravel::test(app = telegram_app)]
+async fn a_chat_that_blocked_the_bot_is_unlinked(app: Application) -> laravel::Result<()> {
+    let jakarta = jakarta_pusat().await?;
+    let cabai = commodity(16, "Cabai Rawit Merah").await?;
+    record(&jakarta, &cabai, [63_500, 64_000, 64_000, 65_000, 66_000, 74_900]).await?;
+    let user = User::factory().with_telegram(CHAT).create().await?;
+    watch(&user, &jakarta, &cabai).await?;
+    let mail = mail::fake();
+    let http = client::fake().with(
+        "api.telegram.org/*",
+        client::response().status(403).json(json!({
+            "ok": false,
+            "error_code": 403,
+            "description": "Forbidden: bot was blocked by the user",
+        })),
+    );
+
+    imported().dispatch().await?;
+
+    http.assert_sent_count(1);
+    assert_eq!(User::find_or_fail(user.id).await?.telegram_chat_id, None);
+    mail.assert_queued_where::<PriceAlertEmail>(|email| email.has_to(&user.email));
+    app.assert_database_count("alert_events", 1).await;
+
+    Ok(())
+}
+
+#[laravel::test(app = telegram_app)]
 async fn a_rate_limit_waits_as_long_as_telegram_asks(_app: Application) {
     let _http = client::fake().with(
         "api.telegram.org/*",
@@ -240,6 +358,36 @@ async fn a_rate_limit_waits_as_long_as_telegram_asks(_app: Application) {
         "{wait:?}"
     );
     assert!(!error.to_string().contains("test-token"));
+}
+
+#[laravel::test(app = telegram_app)]
+async fn the_digest_goes_to_a_linked_chat_even_with_the_email_digest_off(app: Application) -> laravel::Result<()> {
+    let jakarta = jakarta_pusat().await?;
+    let cabai = commodity(16, "Cabai Rawit Merah").await?;
+    record(&jakarta, &cabai, [63_500, 64_000, 64_000, 65_000, 66_000, 74_900]).await?;
+    let mut user = User::factory().with_telegram(CHAT).create().await?;
+    update!(user { weekly_digest: false }).await?;
+    watch(&user, &jakarta, &cabai).await?;
+    let mail = mail::fake();
+    let http = telegram_ok();
+    app.travel_to("2026-12-05T00:00:00Z".parse::<laravel::time::Timestamp>().unwrap());
+
+    app.job(SendWeeklyDigests).await.assert_succeeded();
+
+    assert!(mail.queued::<WeeklyDigestEmail>().is_empty());
+    let [(chat_id, text)] = sent_messages(&http).try_into().unwrap();
+    assert_eq!(chat_id, CHAT);
+    assert!(text.starts_with("<b>Ringkasan harga pangan minggu ini</b>"), "{text}");
+    assert!(
+        text.contains("1. <b>Cabai Rawit Merah</b> naik 18%, Rp63.500 -&gt; Rp74.900"),
+        "{text}"
+    );
+    assert!(
+        text.contains("/?region=34\">Semua harga di Kota Jakarta Pusat</a>"),
+        "{text}"
+    );
+
+    Ok(())
 }
 
 #[laravel::test(app = telegram_app)]
