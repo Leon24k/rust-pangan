@@ -8,6 +8,8 @@ pub struct Region {
     pub province_id: i32,
     pub province_name: String,
     pub name: String,
+    #[serde(skip)]
     pub created_at: Timestamp,
+    #[serde(skip)]
     pub updated_at: Timestamp,
 }

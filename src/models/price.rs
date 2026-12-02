@@ -1,11 +1,15 @@
+use std::collections::HashMap;
 use std::fmt;
 use std::str::FromStr;
 
+use laravel::db;
 use laravel::model::{BelongsTo, model};
 use laravel::time::Timestamp;
 use laravel::time::civil::Date;
 
 use crate::models::{Commodity, PriceSnapshot, Region};
+use crate::support::pihps::CommodityId;
+use crate::support::prices::{Point, Series};
 
 #[model]
 pub struct Price {
@@ -25,6 +29,115 @@ pub struct Price {
     pub commodity: BelongsTo<Commodity>,
     #[belongs_to]
     pub snapshot: BelongsTo<PriceSnapshot>,
+}
+
+impl Price {
+    /// Each commodity's most recent price in one region's market, however old.
+    pub async fn latest_by_commodity(
+        region_id: i64,
+        market_type: MarketType,
+    ) -> laravel::Result<HashMap<CommodityId, (Date, i64)>> {
+        let market_type = market_type.code();
+
+        let latest = db::query!(
+            "SELECT DISTINCT ON (commodity_id) commodity_id, date, price_rupiah FROM prices
+             WHERE region_id = {region_id} AND market_type = {market_type}
+             ORDER BY commodity_id, date DESC"
+        )
+        .select_as::<DatedPrice>()
+        .await?;
+
+        Ok(latest
+            .into_iter()
+            .map(|row| (row.commodity_id, (row.date, row.price_rupiah)))
+            .collect())
+    }
+
+    /// Each commodity's series over the region's last `trading_days` trading days.
+    pub async fn recent_series(
+        region_id: i64,
+        market_type: MarketType,
+        trading_days: i64,
+    ) -> laravel::Result<HashMap<CommodityId, Series>> {
+        let market_type = market_type.code();
+
+        let rows = db::query!(
+            "SELECT commodity_id, date, price_rupiah FROM prices
+             WHERE region_id = {region_id} AND market_type = {market_type} AND date >= (
+                 SELECT min(date) FROM (
+                     SELECT DISTINCT date FROM prices
+                     WHERE region_id = {region_id} AND market_type = {market_type}
+                     ORDER BY date DESC LIMIT {trading_days}
+                 ) AS recent
+             )"
+        )
+        .select_as::<DatedPrice>()
+        .await?;
+
+        let mut days: Vec<Date> = rows.iter().map(|row| row.date).collect();
+        days.sort_unstable();
+        days.dedup();
+
+        let mut prices: HashMap<CommodityId, HashMap<Date, i64>> = HashMap::new();
+        for row in rows {
+            prices
+                .entry(row.commodity_id)
+                .or_default()
+                .insert(row.date, row.price_rupiah);
+        }
+
+        Ok(prices
+            .into_iter()
+            .map(|(commodity_id, prices)| (commodity_id, Series::over(&days, &prices)))
+            .collect())
+    }
+
+    /// One commodity's series over the region's trading days in the `months` up to the region's
+    /// latest data.
+    pub async fn history(
+        region_id: i64,
+        commodity_id: CommodityId,
+        market_type: MarketType,
+        months: i32,
+    ) -> laravel::Result<Series> {
+        #[derive(db::FromRow)]
+        struct Day {
+            date: Date,
+            price_rupiah: Option<i64>,
+        }
+
+        let market_type = market_type.code();
+
+        let days = db::query!(
+            "SELECT days.date, prices.price_rupiah FROM (
+                 SELECT DISTINCT date FROM prices
+                 WHERE region_id = {region_id} AND market_type = {market_type} AND date > (
+                     SELECT max(date) FROM prices
+                     WHERE region_id = {region_id} AND market_type = {market_type}
+                 ) - make_interval(months => {months})
+             ) AS days
+             LEFT JOIN prices ON prices.region_id = {region_id} AND prices.commodity_id = {commodity_id}
+                 AND prices.market_type = {market_type} AND prices.date = days.date"
+        )
+        .select_as::<Day>()
+        .await?;
+
+        Ok(Series::new(
+            days.into_iter()
+                .map(|day| Point {
+                    date: day.date,
+                    price_rupiah: day.price_rupiah,
+                })
+                .collect(),
+        ))
+    }
+}
+
+#[derive(db::FromRow)]
+struct DatedPrice {
+    commodity_id: i64,
+    date: Date,
+    price_rupiah: i64,
 }
 
 /// PIHPS's `price_type_id`, stored as its number in `market_type` columns...

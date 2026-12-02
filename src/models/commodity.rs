@@ -9,6 +9,8 @@ pub struct Commodity {
     pub name: String,
     pub unit: String,
     pub sort: i32,
+    #[serde(skip)]
     pub created_at: Timestamp,
+    #[serde(skip)]
     pub updated_at: Timestamp,
 }
