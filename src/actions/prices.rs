@@ -1,0 +1,258 @@
+use std::collections::HashMap;
+
+use laravel::db;
+use laravel::model::{create, row, update};
+use laravel::time::civil::Date;
+
+use crate::config::pihps::Pihps;
+use crate::models::{Commodity, MarketType, Price, PriceSnapshot, Region, SnapshotStatus};
+use crate::services::pihps::PihpsClient;
+use crate::support::pihps::{self, Anomaly, CommodityId, ParsedPrice};
+
+const UPSERT_CHUNK: usize = 1_000;
+
+#[derive(Debug, thiserror::Error)]
+pub enum ImportError {
+    #[error("PIHPS answered with HTTP {0}")]
+    HttpStatus(i32),
+    #[error("prices moved more than the daily limit, so the import was held back: {0}")]
+    Anomalies(String),
+}
+
+pub struct ReferenceCounts {
+    pub commodities: usize,
+    pub regions: usize,
+}
+
+/// Fetches one region's prices for `start..=end`, keeping the raw reply as a snapshot, then
+/// imports it. A failure marks the snapshot failed with the reason and returns the error.
+pub async fn import(
+    region: &Region,
+    market_type: MarketType,
+    start: Date,
+    end: Date,
+) -> laravel::Result<PriceSnapshot> {
+    let pihps = laravel::resolve::<PihpsClient>().await?;
+    let fetched_at = laravel::now();
+
+    let (http_status, body, fetch_error) = match pihps.grid(region, market_type, start, end).await {
+        Ok(response) => (i32::from(response.status), response.body, None),
+        Err(error) => (0, String::new(), Some(error)),
+    };
+
+    let snapshot = create!(PriceSnapshot {
+        region_id: region.id,
+        market_type: market_type.code(),
+        start_date: start,
+        end_date: end,
+        http_status,
+        body,
+        status: SnapshotStatus::Failed,
+        error: fetch_error
+            .as_ref()
+            .map_or_else(|| "the import didn't finish".to_owned(), ToString::to_string),
+        rows_imported: 0,
+        fetched_at,
+    })
+    .await?;
+
+    if let Some(error) = fetch_error {
+        return Err(error);
+    }
+
+    reparse(snapshot).await
+}
+
+/// Imports a snapshot's stored body again, such as after fixing the parser.
+pub async fn reparse(mut snapshot: PriceSnapshot) -> laravel::Result<PriceSnapshot> {
+    let imported = db::transaction(async |_| {
+        let rows_imported = store(&snapshot).await?;
+
+        let mut imported = snapshot.clone();
+        update!(imported {
+            status: SnapshotStatus::Imported,
+            error: None::<String>,
+            rows_imported,
+        })
+        .await?;
+
+        Ok(imported)
+    })
+    .await;
+
+    match imported {
+        Ok(imported) => Ok(imported),
+        Err(error) => {
+            update!(snapshot {
+                status: SnapshotStatus::Failed,
+                error: error.to_string(),
+                rows_imported: 0,
+            })
+            .await?;
+
+            Err(error)
+        }
+    }
+}
+
+/// Refreshes commodities and regions from PIHPS's reference lists.
+pub async fn sync_reference() -> laravel::Result<ReferenceCounts> {
+    let pihps = laravel::resolve::<PihpsClient>().await?;
+
+    let entries = pihps.commodities().await?;
+    let categories: HashMap<&str, &str> = entries
+        .iter()
+        .filter(|entry| entry.id.starts_with("cat_"))
+        .map(|entry| (entry.id.as_str(), entry.name.trim()))
+        .collect();
+
+    let commodities: Vec<_> = entries
+        .iter()
+        .filter_map(|entry| {
+            let id: i64 = entry.id.strip_prefix("com_")?.parse().ok()?;
+            let category_name = entry
+                .cat_id
+                .as_deref()
+                .and_then(|cat_id| categories.get(cat_id))
+                .copied()
+                .unwrap_or_default();
+
+            Some(row!(Commodity {
+                id,
+                category_name,
+                name: entry.name.trim(),
+                unit: entry.denomination.trim(),
+                sort: entry.sort,
+            }))
+        })
+        .collect();
+    let commodity_count = commodities.len();
+
+    Commodity::upsert(
+        commodities,
+        [Commodity::id],
+        (
+            Commodity::category_name,
+            Commodity::name,
+            Commodity::unit,
+            Commodity::sort,
+        ),
+    )
+    .await?;
+
+    let mut regions = Vec::new();
+
+    for province in pihps.provinces().await? {
+        for regency in pihps.regencies(province.id).await? {
+            regions.push(row!(Region {
+                id: regency.id,
+                province_id: i32::try_from(province.id)?,
+                province_name: province.name.trim(),
+                name: regency.name.trim(),
+            }));
+        }
+    }
+    let region_count = regions.len();
+
+    Region::upsert(
+        regions,
+        [Region::id],
+        (Region::province_id, Region::province_name, Region::name),
+    )
+    .await?;
+
+    Ok(ReferenceCounts {
+        commodities: commodity_count,
+        regions: region_count,
+    })
+}
+
+async fn store(snapshot: &PriceSnapshot) -> laravel::Result<i32> {
+    if snapshot.http_status != 200 {
+        return Err(ImportError::HttpStatus(snapshot.http_status).into());
+    }
+
+    let commodities: HashMap<String, CommodityId> = Commodity::all()
+        .await?
+        .into_iter()
+        .map(|commodity| (commodity.name, commodity.id))
+        .collect();
+
+    let prices = pihps::parse_grid(&snapshot.body, &commodities)?;
+    let previous = previous_prices(snapshot).await?;
+    let max_daily_change = laravel::config().section::<Pihps>().max_daily_change;
+
+    pihps::validate(&prices, &previous, max_daily_change)
+        .map_err(|anomalies| ImportError::Anomalies(describe(&anomalies, &commodities)))?;
+
+    for chunk in prices.chunks(UPSERT_CHUNK) {
+        upsert(snapshot, chunk).await?;
+    }
+
+    Ok(i32::try_from(prices.len())?)
+}
+
+async fn upsert(snapshot: &PriceSnapshot, prices: &[ParsedPrice]) -> laravel::Result<()> {
+    let rows = prices.iter().map(|price| {
+        row!(Price {
+            region_id: snapshot.region_id,
+            commodity_id: price.commodity_id,
+            market_type: snapshot.market_type,
+            date: price.date,
+            price_rupiah: price.price_rupiah,
+            snapshot_id: snapshot.id,
+        })
+    });
+
+    Price::upsert(
+        rows,
+        (Price::region_id, Price::commodity_id, Price::market_type, Price::date),
+        [Price::price_rupiah, Price::snapshot_id],
+    )
+    .await?;
+
+    Ok(())
+}
+
+/// Each commodity's latest stored price before the snapshot's window, in the same series.
+async fn previous_prices(snapshot: &PriceSnapshot) -> laravel::Result<HashMap<CommodityId, i64>> {
+    #[derive(db::FromRow)]
+    struct Latest {
+        commodity_id: i64,
+        price_rupiah: i64,
+    }
+
+    let (region_id, market_type, start) = (snapshot.region_id, snapshot.market_type, snapshot.start_date);
+
+    let latest = db::query!(
+        "SELECT DISTINCT ON (commodity_id) commodity_id, price_rupiah FROM prices
+         WHERE region_id = {region_id} AND market_type = {market_type} AND date < {start}
+         ORDER BY commodity_id, date DESC"
+    )
+    .select_as::<Latest>()
+    .await?;
+
+    Ok(latest
+        .into_iter()
+        .map(|row| (row.commodity_id, row.price_rupiah))
+        .collect())
+}
+
+fn describe(anomalies: &[Anomaly], commodities: &HashMap<String, CommodityId>) -> String {
+    let names: HashMap<CommodityId, &str> = commodities.iter().map(|(name, id)| (*id, name.as_str())).collect();
+
+    anomalies
+        .iter()
+        .map(|anomaly| {
+            format!(
+                "{} on {}: Rp{} -> Rp{} ({:.0}%)",
+                names.get(&anomaly.commodity_id).unwrap_or(&"unknown commodity"),
+                anomaly.date,
+                anomaly.previous,
+                anomaly.current,
+                anomaly.change * 100.0,
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
+}
