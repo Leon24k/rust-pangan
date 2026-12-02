@@ -20,6 +20,9 @@ pub fn configure() -> ApplicationBuilder {
                 .health("/up");
         })
         .with_middleware(|middleware, _| {
+            // Production runs behind a TLS proxy on the same machine. Without trusting it, requests
+            // look like plain http and links signed for `https://` APP_URL fail their check...
+            middleware.trust_proxies(["127.0.0.1", "::1"]);
             middleware.web(|web| {
                 web.append(inertia::middleware(HandleInertiaRequests))
                     .append(example_middleware);
