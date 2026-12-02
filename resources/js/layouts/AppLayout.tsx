@@ -22,7 +22,12 @@ function SiteHeader() {
                 </Link>
 
                 {auth.user ? (
-                    <UserMenu name={auth.user.name} email={auth.user.email} />
+                    <div className="flex items-center gap-3">
+                        <Link href="/pantauan" className="font-medium text-stone-700">
+                            Pantauan saya
+                        </Link>
+                        <UserMenu name={auth.user.name} email={auth.user.email} />
+                    </div>
                 ) : (
                     <div className="flex items-center gap-2">
                         <Link href="/login" className="px-2 py-1 font-medium text-stone-700">

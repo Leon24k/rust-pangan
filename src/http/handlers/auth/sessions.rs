@@ -5,7 +5,7 @@ use laravel::prelude::*;
 use laravel::rate_limit::{self, Limit};
 use laravel::validation::{ValidRequest, invalid};
 
-use crate::http::handlers::prices;
+use crate::http::handlers::watch_items;
 use crate::models::User;
 
 /// The session key where `Authenticate` keeps the page a guest wanted, for `Redirect::intended`.
@@ -58,7 +58,7 @@ pub async fn store(auth: Auth<User>, login: ValidRequest<Login>) -> laravel::Res
     rate_limit::clear(&key).await?;
     auth.login(&user).remember(login.remember).await?;
 
-    Ok(Redirect::intended(prices::index, ()))
+    Ok(Redirect::intended(watch_items::index, ()))
 }
 
 pub async fn destroy(auth: Auth<User>, inertia: Inertia) -> laravel::Result<Redirect> {

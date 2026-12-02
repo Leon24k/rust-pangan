@@ -6,8 +6,10 @@ import type { DotItemDotProps, TooltipContentProps } from 'recharts';
 
 import ChangeBadge from '@/components/ChangeBadge';
 import SourceNote from '@/components/SourceNote';
+import WatchButton from '@/components/WatchButton';
+import AppLayout from '@/layouts/AppLayout';
 import { formatDate, formatRupiah, formatShortDate, monthsBefore } from '@/lib/format';
-import type { Change, Commodity, Region } from '@/types/prices';
+import type { Change, Commodity, Region, WatchItem } from '@/types/prices';
 
 interface Point {
     date: string;
@@ -23,6 +25,7 @@ interface Props {
     latest_date: string | null;
     weekly_change: Change | null;
     monthly_change: Change | null;
+    watch_item: WatchItem | null;
 }
 
 const RANGES = [
@@ -31,7 +34,15 @@ const RANGES = [
     { label: '6B', months: 6 },
 ] as const;
 
-export default function Show({ region, commodity, points, latest_date, weekly_change, monthly_change }: Props) {
+export default function Show({
+    region,
+    commodity,
+    points,
+    latest_date,
+    weekly_change,
+    monthly_change,
+    watch_item,
+}: Props) {
     const [months, setMonths] = useState<number>(3);
 
     const shown = useMemo(() => {
@@ -53,74 +64,73 @@ export default function Show({ region, commodity, points, latest_date, weekly_ch
     );
 
     return (
-        <>
+        <AppLayout>
             <Head title={`${commodity.name} di ${region.name}`} />
 
-            <div className="mx-auto flex min-h-screen max-w-xl flex-col bg-stone-50 text-stone-900">
-                <header className="flex flex-col gap-1 px-4 pt-6 pb-4">
-                    <Link href="/" className="text-sm font-medium text-emerald-700">
-                        ← {region.name}
-                    </Link>
+            <header className="flex flex-col gap-1 px-4 pt-6 pb-4">
+                <Link href={`/?region=${region.id}`} className="text-sm font-medium text-emerald-700">
+                    ← {region.name}
+                </Link>
+                <div className="flex items-center justify-between gap-3">
                     <h1 className="text-xl font-bold">{commodity.name}</h1>
-                    {latest?.price_rupiah != null ? (
-                        <p className="flex flex-wrap items-baseline gap-x-2">
-                            <span className="text-3xl font-bold tabular-nums">{formatRupiah(latest.price_rupiah)}</span>
-                            <span className="text-sm text-stone-500">
-                                /{commodity.unit} · {formatDate(latest.date)}
-                            </span>
-                        </p>
+                    <WatchButton regionId={region.id} commodityId={commodity.id} watchItem={watch_item} />
+                </div>
+                {latest?.price_rupiah != null ? (
+                    <p className="flex flex-wrap items-baseline gap-x-2">
+                        <span className="text-3xl font-bold tabular-nums">{formatRupiah(latest.price_rupiah)}</span>
+                        <span className="text-sm text-stone-500">
+                            /{commodity.unit} · {formatDate(latest.date)}
+                        </span>
+                    </p>
+                ) : (
+                    <p className="text-sm text-stone-500">Tidak tersedia di kota ini.</p>
+                )}
+            </header>
+
+            <main className="flex flex-1 flex-col gap-4 px-4">
+                <section className="flex flex-col gap-3 rounded-xl border border-stone-200 bg-white p-3">
+                    <div role="tablist" aria-label="Rentang waktu" className="flex gap-1 self-end text-sm">
+                        {RANGES.map((range) => (
+                            <button
+                                key={range.label}
+                                type="button"
+                                role="tab"
+                                aria-selected={months === range.months}
+                                onClick={() => setMonths(range.months)}
+                                className={`rounded-md px-3 py-1 font-medium ${
+                                    months === range.months ? 'bg-stone-900 text-white' : 'text-stone-600'
+                                }`}
+                            >
+                                {range.label}
+                            </button>
+                        ))}
+                    </div>
+
+                    {priced.length > 0 ? (
+                        <PriceChart points={shown} />
                     ) : (
-                        <p className="text-sm text-stone-500">Tidak tersedia di kota ini.</p>
+                        <p className="py-16 text-center text-sm text-stone-500">Belum ada harga pada rentang ini.</p>
                     )}
-                </header>
+                </section>
 
-                <main className="flex flex-1 flex-col gap-4 px-4">
-                    <section className="flex flex-col gap-3 rounded-xl border border-stone-200 bg-white p-3">
-                        <div role="tablist" aria-label="Rentang waktu" className="flex gap-1 self-end text-sm">
-                            {RANGES.map((range) => (
-                                <button
-                                    key={range.label}
-                                    type="button"
-                                    role="tab"
-                                    aria-selected={months === range.months}
-                                    onClick={() => setMonths(range.months)}
-                                    className={`rounded-md px-3 py-1 font-medium ${
-                                        months === range.months ? 'bg-stone-900 text-white' : 'text-stone-600'
-                                    }`}
-                                >
-                                    {range.label}
-                                </button>
-                            ))}
-                        </div>
+                <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-stone-200 bg-stone-200">
+                    <Stat label="5 hari pasar">
+                        <ChangeBadge change={weekly_change} />
+                    </Stat>
+                    <Stat label="20 hari pasar">
+                        <ChangeBadge change={monthly_change} />
+                    </Stat>
+                    <Stat label="Terendah">
+                        <PricedOn point={lowest} />
+                    </Stat>
+                    <Stat label="Tertinggi">
+                        <PricedOn point={highest} />
+                    </Stat>
+                </dl>
+            </main>
 
-                        {priced.length > 0 ? (
-                            <PriceChart points={shown} />
-                        ) : (
-                            <p className="py-16 text-center text-sm text-stone-500">
-                                Belum ada harga pada rentang ini.
-                            </p>
-                        )}
-                    </section>
-
-                    <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-stone-200 bg-stone-200">
-                        <Stat label="5 hari pasar">
-                            <ChangeBadge change={weekly_change} />
-                        </Stat>
-                        <Stat label="20 hari pasar">
-                            <ChangeBadge change={monthly_change} />
-                        </Stat>
-                        <Stat label="Terendah">
-                            <PricedOn point={lowest} />
-                        </Stat>
-                        <Stat label="Tertinggi">
-                            <PricedOn point={highest} />
-                        </Stat>
-                    </dl>
-                </main>
-
-                <SourceNote latestDate={latest_date} />
-            </div>
-        </>
+            <SourceNote latestDate={latest_date} />
+        </AppLayout>
     );
 }
 

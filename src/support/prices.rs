@@ -3,6 +3,9 @@ use std::collections::HashMap;
 use laravel::time::civil::Date;
 use serde::Serialize;
 
+/// A week of trading days, since PIHPS markets report on weekdays.
+pub const WEEK: usize = 5;
+
 /// One trading day in a series, with `None` when the commodity had no reported price that day.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct Point {

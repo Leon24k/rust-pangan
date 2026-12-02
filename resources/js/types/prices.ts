@@ -19,3 +19,10 @@ export interface Change {
     to: number;
     pct: number;
 }
+
+export interface WatchItem {
+    id: number;
+    region_id: number;
+    commodity_id: number;
+    market_type: number;
+}

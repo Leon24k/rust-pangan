@@ -1,15 +1,15 @@
+use laravel::auth::Auth;
 use laravel::cookie::Cookie;
 use laravel::inertia::{self, props};
 use laravel::prelude::*;
 use laravel::time::civil::Date;
 use serde::Serialize;
 
-use crate::models::{Commodity, MarketType, Price, Region};
+use crate::models::{Commodity, MarketType, Price, Region, User, WatchItem};
 use crate::support::prices::{self, Change};
 
 const REGION_COOKIE: &str = "region";
 const DEFAULT_REGION: i64 = 34;
-const WEEK: usize = 5;
 const RECENT_TRADING_DAYS: i64 = 30;
 
 #[laravel::query]
@@ -31,7 +31,11 @@ struct LatestPrice {
 }
 
 /// Today's traditional-market prices in the visitor's city, remembered between visits.
-pub async fn index(Query(filters): Query<PriceFilters>, request: Request) -> laravel::Result<Response> {
+pub async fn index(
+    auth: Auth<User>,
+    Query(filters): Query<PriceFilters>,
+    request: Request,
+) -> laravel::Result<Response> {
     let region = chosen_region(filters.region, request.cookie(REGION_COOKIE)).await?;
     let regions = Region::query()
         .order_by(Region::province_name)
@@ -41,6 +45,7 @@ pub async fn index(Query(filters): Query<PriceFilters>, request: Request) -> lar
     let commodities = Commodity::query().order_by(Commodity::sort).get().await?;
     let latest = Price::latest_by_commodity(region.id, MarketType::Traditional).await?;
     let recent = Price::recent_series(region.id, MarketType::Traditional, RECENT_TRADING_DAYS).await?;
+    let watched = WatchItem::watched_in(auth.user().await?.as_ref(), region.id, MarketType::Traditional).await?;
 
     let latest_date = latest.values().map(|&(date, _)| date).max();
     let prices: Vec<CommodityPrice> = commodities
@@ -51,13 +56,16 @@ pub async fn index(Query(filters): Query<PriceFilters>, request: Request) -> lar
                 .map(|&(date, price_rupiah)| LatestPrice { date, price_rupiah }),
             weekly_change: recent
                 .get(&commodity.id)
-                .and_then(|series| prices::change_over(series, WEEK)),
+                .and_then(|series| prices::change_over(series, prices::WEEK)),
             commodity,
         })
         .collect();
     let remembered = Cookie::new(REGION_COOKIE, region.id.to_string()).forever();
 
-    Ok(inertia::render("Prices/Index", props! { region, regions, prices, latest_date }).with_cookie(remembered))
+    Ok(
+        inertia::render("Prices/Index", props! { region, regions, prices, latest_date, watched })
+            .with_cookie(remembered),
+    )
 }
 
 /// The city asked for, else the one remembered from the last visit, else Jakarta Pusat.

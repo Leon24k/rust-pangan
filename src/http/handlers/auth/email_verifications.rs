@@ -3,7 +3,7 @@ use laravel::prelude::*;
 use laravel::url::InvalidSignature;
 
 use crate::http::handlers::auth::email_verification_links;
-use crate::http::handlers::prices;
+use crate::http::handlers::watch_items;
 use crate::models::User;
 
 /// Opens the signed link from the verification email, which arrives as a `GET`.
@@ -20,5 +20,5 @@ pub async fn store(verification: EmailVerification<User>) -> laravel::Result<Red
         return Err(error);
     }
 
-    Ok(Redirect::intended(prices::index, ()).with("status", "Email Anda sudah terverifikasi."))
+    Ok(Redirect::intended(watch_items::index, ()).with("status", "Email Anda sudah terverifikasi."))
 }

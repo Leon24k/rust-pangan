@@ -1,4 +1,4 @@
-use laravel::auth::{Authenticate, RedirectIfAuthenticated};
+use laravel::auth::{Authenticate, RedirectIfAuthenticated, RequireVerifiedEmail};
 use laravel::http::middleware::{PreventRequestForgery, Throttle};
 use laravel::prelude::*;
 use laravel::routing::resource;
@@ -6,7 +6,7 @@ use laravel::routing::resource;
 use crate::http::handlers::auth::{
     email_verification_links, email_verifications, password_reset_links, password_resets, registrations, sessions,
 };
-use crate::http::handlers::{prices, regions};
+use crate::http::handlers::{prices, regions, watch_items};
 
 pub fn routes(route: &mut Router) {
     route.get("/", prices::index);
@@ -37,6 +37,15 @@ pub fn routes(route: &mut Router) {
             .get("/verify-email/{id}/{hash}", email_verifications::store)
             .middleware(Throttle::per_minute(6).bucket("verification-verify"));
     });
+
+    route
+        .middleware(Authenticate)
+        .middleware(RequireVerifiedEmail)
+        .group(|route| {
+            route.get("/pantauan", watch_items::index);
+            route.post("/pantauan", watch_items::store);
+            route.delete("/pantauan/{watch_item}", watch_items::destroy);
+        });
 
     route
         .fallback(async || laravel::abort(404))

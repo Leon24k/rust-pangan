@@ -22,12 +22,17 @@ async fn a_new_user_registers_verifies_their_email_logs_out_and_back_in(app: App
     let user = User::first_where(User::email.eq("siti@example.com")).await?.unwrap();
     assert_eq!(user.email_verified_at, None);
 
+    app.get("/pantauan")
+        .acting_as(&user)
+        .await
+        .assert_redirect_to("/verify-email");
+
     let emails = mail.queued::<VerificationEmail>();
     assert_eq!(emails.len(), 1);
     app.get(&emails[0].mailable().url)
         .acting_as(&user)
         .await
-        .assert_redirect_to("/");
+        .assert_redirect_to("/pantauan");
 
     let user = User::find_or_fail(user.id).await?;
     assert!(user.email_verified_at.is_some());
@@ -41,7 +46,7 @@ async fn a_new_user_registers_verifies_their_email_logs_out_and_back_in(app: App
     app.post("/login")
         .form([("email", "siti@example.com"), ("password", "password123")])
         .await
-        .assert_redirect_to("/")
+        .assert_redirect_to("/pantauan")
         .assert_authenticated_as(&user);
 
     Ok(())
@@ -116,7 +121,7 @@ async fn a_guest_returns_to_the_page_they_logged_in_from(app: Application) -> la
         .with_cookies_from(&elsewhere)
         .form([("email", user.email.as_str()), ("password", "password")])
         .await
-        .assert_redirect_to("/");
+        .assert_redirect_to("/pantauan");
 
     Ok(())
 }
