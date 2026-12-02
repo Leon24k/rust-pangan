@@ -6,6 +6,7 @@ export interface User {
     email: string;
     email_verified_at: string | null;
     email_alerts: boolean;
+    weekly_digest: boolean;
     created_at: string;
     updated_at: string;
 }

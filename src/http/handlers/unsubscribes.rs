@@ -11,12 +11,15 @@ use crate::models::User;
 pub enum EmailList {
     #[serde(rename = "peringatan")]
     Alerts,
+    #[serde(rename = "ringkasan")]
+    Digest,
 }
 
 impl RouteParam for EmailList {
     fn to_route_param(&self) -> String {
         match self {
             Self::Alerts => "peringatan",
+            Self::Digest => "ringkasan",
         }
         .to_owned()
     }
@@ -32,6 +35,7 @@ pub struct UnsubscribeParams {
 pub async fn store(mut user: User, Params(params): Params<UnsubscribeParams>) -> laravel::Result<Page> {
     match params.list {
         EmailList::Alerts => update!(user { email_alerts: false }).await?,
+        EmailList::Digest => update!(user { weekly_digest: false }).await?,
     }
 
     Ok(inertia::render("Unsubscribes/Show", props! { "list" => params.list }))

@@ -4,6 +4,7 @@ import AppLayout from '@/layouts/AppLayout';
 
 const LISTS = {
     peringatan: 'email peringatan harga',
+    ringkasan: 'email ringkasan mingguan',
 } as const;
 
 export default function Show({ list }: { list: keyof typeof LISTS }) {

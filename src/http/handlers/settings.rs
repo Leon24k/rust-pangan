@@ -9,11 +9,16 @@ use crate::models::User;
 pub struct EmailSettings {
     #[validate(required)]
     email_alerts: bool,
+    #[validate(required)]
+    weekly_digest: bool,
 }
 
 /// Which emails the user gets.
 pub async fn edit(Authenticated(user): Authenticated<User>) -> Page {
-    inertia::render("Settings/Edit", props! { "email_alerts" => user.email_alerts })
+    inertia::render(
+        "Settings/Edit",
+        props! { "email_alerts" => user.email_alerts, "weekly_digest" => user.weekly_digest },
+    )
 }
 
 pub async fn update(

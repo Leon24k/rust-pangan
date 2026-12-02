@@ -5,6 +5,9 @@ use serde_json::{Map, Value};
 
 pub type CommodityId = i64;
 
+/// PIHPS dates are Jakarta dates (WIB, UTC+7 all year)...
+pub const PIHPS_TIME_ZONE: &str = "Asia/Jakarta";
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ParsedPrice {
     pub commodity_id: CommodityId,

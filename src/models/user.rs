@@ -18,6 +18,8 @@ pub struct User {
     pub remember_token: Option<RememberToken>,
     #[default]
     pub email_alerts: bool,
+    #[default]
+    pub weekly_digest: bool,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -25,6 +27,10 @@ pub struct User {
 impl User {
     pub fn receives_email_alerts(&self) -> bool {
         self.email_alerts && self.email_verified_at.is_some()
+    }
+
+    pub fn receives_email_digest(&self) -> bool {
+        self.weekly_digest && self.email_verified_at.is_some()
     }
 }
 

@@ -1,4 +1,5 @@
 mod alerts_evaluate;
+mod digest_send;
 mod inspire;
 mod pihps_sync;
 mod prices_backfill;
@@ -7,7 +8,7 @@ mod prices_reparse;
 
 use laravel::schedule::{self, Schedule, Weekday};
 
-use crate::jobs::ImportDailyPrices;
+use crate::jobs::{ImportDailyPrices, SendWeeklyDigests};
 
 #[schedule::tasks]
 fn schedule(schedule: &mut Schedule) {
@@ -19,4 +20,11 @@ fn schedule(schedule: &mut Schedule) {
         .without_overlapping();
 
     schedule.command("pihps:sync").weekly_on(Weekday::Monday, "05:00");
+
+    // Saturday 07:00 WIB...
+    schedule
+        .job(SendWeeklyDigests)
+        .name("send-weekly-digests")
+        .weekly_on(Weekday::Saturday, "00:00")
+        .without_overlapping();
 }

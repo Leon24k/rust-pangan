@@ -8,7 +8,7 @@ fn path(url: &str) -> &str {
 }
 
 #[laravel::test]
-async fn a_user_turns_alert_emails_off_and_on(app: Application) -> laravel::Result<()> {
+async fn a_user_turns_alert_and_digest_emails_off_and_on(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
 
     app.get("/pengaturan")
@@ -16,23 +16,31 @@ async fn a_user_turns_alert_emails_off_and_on(app: Application) -> laravel::Resu
         .await
         .assert_inertia()
         .component("Settings/Edit")
-        .equals("email_alerts", true);
+        .equals("email_alerts", true)
+        .equals("weekly_digest", true);
 
     app.put("/pengaturan")
         .acting_as(&user)
         .from("/pengaturan")
-        .json(json!({ "email_alerts": false }))
+        .json(json!({ "email_alerts": false, "weekly_digest": true }))
         .await
         .assert_redirect_to("/pengaturan");
     let user = User::find_or_fail(user.id).await?;
-    assert!(!user.email_alerts);
+    assert!(!user.email_alerts && user.weekly_digest);
+
+    app.put("/pengaturan")
+        .acting_as(&user)
+        .json(json!({ "email_alerts": true, "weekly_digest": false }))
+        .await
+        .assert_redirect();
+    let user = User::find_or_fail(user.id).await?;
+    assert!(user.email_alerts && !user.weekly_digest);
 
     app.put("/pengaturan")
         .acting_as(&user)
         .json(json!({ "email_alerts": true }))
         .await
-        .assert_redirect();
-    assert!(User::find_or_fail(user.id).await?.email_alerts);
+        .assert_invalid(&["weekly_digest"]);
 
     Ok(())
 }
@@ -56,7 +64,25 @@ async fn the_signed_link_in_an_alert_turns_alert_emails_off_without_logging_in(
         .component("Unsubscribes/Show")
         .equals("list", "peringatan");
 
-    assert!(!User::find_or_fail(user.id).await?.email_alerts);
+    let user = User::find_or_fail(user.id).await?;
+    assert!(!user.email_alerts && user.weekly_digest);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_signed_link_in_a_digest_turns_only_the_digest_off(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let link = url::signed_route(unsubscribes::store, (user.id, EmailList::Digest))?;
+
+    app.get(path(&link))
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("list", "ringkasan");
+
+    let user = User::find_or_fail(user.id).await?;
+    assert!(user.email_alerts && !user.weekly_digest);
 
     Ok(())
 }
@@ -74,6 +100,9 @@ async fn a_tampered_unsubscribe_link_is_rejected(app: Application) -> laravel::R
 
     app.get(&tampered).await.assert_forbidden();
     app.get(format!("/berhenti-langganan/{}/peringatan", user.id))
+        .await
+        .assert_forbidden();
+    app.get(path(&link).replacen("/peringatan", "/ringkasan", 1))
         .await
         .assert_forbidden();
 

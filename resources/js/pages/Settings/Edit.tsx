@@ -4,10 +4,11 @@ import AppLayout from '@/layouts/AppLayout';
 
 interface Settings {
     email_alerts: boolean;
+    weekly_digest: boolean;
 }
 
-export default function Edit({ email_alerts }: Settings) {
-    const settings: Settings = { email_alerts };
+export default function Edit({ email_alerts, weekly_digest }: Settings) {
+    const settings: Settings = { email_alerts, weekly_digest };
     const save = (change: Partial<Settings>) =>
         router.put('/pengaturan', { ...settings, ...change }, { preserveScroll: true });
 
@@ -26,6 +27,12 @@ export default function Edit({ email_alerts }: Settings) {
                     description="Email saat harga bahan yang Anda pantau bergerak melewati batas yang Anda atur."
                     checked={settings.email_alerts}
                     onChange={(email_alerts) => save({ email_alerts })}
+                />
+                <Toggle
+                    label="Ringkasan mingguan"
+                    description="Email setiap Sabtu pagi: bahan yang paling naik dan turun di kota Anda, dan bahan yang Anda pantau."
+                    checked={settings.weekly_digest}
+                    onChange={(weekly_digest) => save({ weekly_digest })}
                 />
             </main>
         </AppLayout>

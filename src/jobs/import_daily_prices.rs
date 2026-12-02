@@ -13,9 +13,7 @@ use crate::config::services::Admin;
 use crate::events::PricesImported;
 use crate::mail::{ImportIssue, PriceImportReport};
 use crate::models::{MarketType, Price, Region};
-
-/// PIHPS dates are Jakarta dates (WIB, UTC+7 all year)...
-const PIHPS_TIME_ZONE: &str = "Asia/Jakarta";
+use crate::support::pihps::PIHPS_TIME_ZONE;
 
 /// Days before today to fetch again, so late reports and BI's revisions are picked up.
 const LOOKBACK_DAYS: i64 = 6;
