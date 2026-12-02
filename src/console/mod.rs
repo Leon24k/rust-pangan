@@ -5,6 +5,7 @@ mod pihps_sync;
 mod prices_backfill;
 mod prices_import;
 mod prices_reparse;
+mod telegram;
 
 use laravel::schedule::{self, Schedule, Weekday};
 

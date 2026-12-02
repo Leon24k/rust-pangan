@@ -1,5 +1,7 @@
 use laravel::time::civil::Date;
 
+use crate::support::prices::Change;
+
 const MONTHS: [&str; 12] = [
     "Januari",
     "Februari",
@@ -46,6 +48,22 @@ pub fn percent(pct: f64) -> String {
 /// `2026-12-02` → `2 Desember 2026`.
 pub fn date(date: Date) -> String {
     format!("{} {} {}", date.day(), MONTHS[date.month() as usize - 1], date.year())
+}
+
+/// `naik 18%, Rp63.500 -> Rp74.900`, or `tetap Rp15.050`.
+pub fn movement(change: &Change) -> String {
+    let verb = match change.to.cmp(&change.from) {
+        std::cmp::Ordering::Greater => "naik",
+        std::cmp::Ordering::Less => "turun",
+        std::cmp::Ordering::Equal => return format!("tetap {}", rupiah(change.to)),
+    };
+
+    format!(
+        "{verb} {}, {} -> {}",
+        percent(change.pct),
+        rupiah(change.from),
+        rupiah(change.to)
+    )
 }
 
 #[cfg(test)]

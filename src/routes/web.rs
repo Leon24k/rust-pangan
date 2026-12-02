@@ -7,7 +7,7 @@ use crate::http::handlers::auth::{
     email_verification_links, email_verifications, password_reset_links, password_resets, registrations, sessions,
 };
 use crate::http::handlers::watch_items::alert_rules;
-use crate::http::handlers::{prices, regions, settings, unsubscribes, watch_items};
+use crate::http::handlers::{prices, regions, settings, telegram_links, telegram_webhooks, unsubscribes, watch_items};
 
 pub fn routes(route: &mut Router) {
     route.get("/", prices::index);
@@ -18,6 +18,9 @@ pub fn routes(route: &mut Router) {
     route
         .post("/berhenti-langganan/{user}/{list}", unsubscribes::store)
         .middleware(ValidateSignature)
+        .without_middleware::<PreventRequestForgery>();
+    route
+        .post("/telegram/webhook", telegram_webhooks::store)
         .without_middleware::<PreventRequestForgery>();
 
     route.middleware(RedirectIfAuthenticated).group(|route| {
@@ -60,6 +63,10 @@ pub fn routes(route: &mut Router) {
 
             route.get("/pengaturan", settings::edit);
             route.put("/pengaturan", settings::update);
+
+            route.post("/pengaturan/telegram", telegram_links::store);
+            route.put("/pengaturan/telegram", telegram_links::update);
+            route.delete("/pengaturan/telegram", telegram_links::destroy);
         });
 
     route

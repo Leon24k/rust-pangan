@@ -1,7 +1,7 @@
 use laravel::auth::{Authenticatable, MustVerifyEmail, RememberToken};
 use laravel::hash::PasswordHash;
 use laravel::mail::Address;
-use laravel::model::{Faker, IntoCreate, create, factory, model};
+use laravel::model::{Faker, IntoCreate, create, factory, model, update};
 use laravel::notification::ReceivesMail;
 use laravel::time::Timestamp;
 
@@ -20,6 +20,10 @@ pub struct User {
     pub email_alerts: bool,
     #[default]
     pub weekly_digest: bool,
+    #[serde(skip)]
+    pub telegram_chat_id: Option<i64>,
+    #[default]
+    pub telegram_alerts: bool,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -31,6 +35,16 @@ impl User {
 
     pub fn receives_email_digest(&self) -> bool {
         self.weekly_digest && self.email_verified_at.is_some()
+    }
+
+    /// Unlinks the chat from whichever account it belongs to, returning whether one had it.
+    pub async fn unlink_telegram_chat(chat_id: i64) -> laravel::Result<bool> {
+        let unlinked = update!(User::query().filter(User::telegram_chat_id.eq(chat_id)) {
+            telegram_chat_id: None::<i64>,
+        })
+        .await?;
+
+        Ok(unlinked > 0)
     }
 }
 
@@ -61,5 +75,9 @@ impl UserFactory {
 
     pub fn unverified(self) -> Self {
         self.state(|user, _| user.email_verified_at(None::<Timestamp>))
+    }
+
+    pub fn with_telegram(self, chat_id: i64) -> Self {
+        self.state(move |user, _| user.telegram_chat_id(chat_id))
     }
 }

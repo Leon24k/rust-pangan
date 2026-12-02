@@ -7,6 +7,7 @@ export interface User {
     email_verified_at: string | null;
     email_alerts: boolean;
     weekly_digest: boolean;
+    telegram_alerts: boolean;
     created_at: string;
     updated_at: string;
 }
@@ -17,6 +18,9 @@ declare module '@inertiajs/core' {
             name: string;
             auth: { user: User | null };
             status: string | null;
+        };
+        flashDataType: {
+            telegram_link?: string;
         };
     }
 }
