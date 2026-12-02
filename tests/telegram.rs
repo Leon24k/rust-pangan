@@ -187,6 +187,42 @@ async fn without_a_bot_token_the_webhook_and_settings_stay_off(app: Application)
 }
 
 #[laravel::test(app = telegram_app)]
+async fn the_poller_answers_updates_and_asks_only_for_newer_ones(app: Application) {
+    let http = client::fake()
+        .with(
+            "api.telegram.org/*/getUpdates",
+            client::sequence()
+                .push(json!({ "ok": true, "result": [update(CHAT, "/start")] }))
+                .push(client::response().status(409).json(json!({
+                    "ok": false,
+                    "error_code": 409,
+                    "description": "Conflict: can't use getUpdates method while webhook is active",
+                }))),
+        )
+        .with(
+            "api.telegram.org/*/sendMessage",
+            json!({ "ok": true, "result": { "message_id": 1 } }),
+        );
+
+    app.command("telegram:poll")
+        .await
+        .assert_exit_code(1)
+        .assert_error_output_contains("telegram:webhook --delete");
+
+    let [(chat_id, text)] = sent_messages(&http).try_into().unwrap();
+    assert_eq!(chat_id, CHAT);
+    assert!(text.contains("/pantauan"), "{text}");
+    let polls: Vec<Value> = http
+        .sent()
+        .iter()
+        .filter(|request| request.url().ends_with("/getUpdates"))
+        .map(Request::data)
+        .collect();
+    assert!(polls[0].get("offset").is_none(), "{:?}", polls[0]);
+    assert_eq!(polls[1]["offset"], 1002);
+}
+
+#[laravel::test(app = telegram_app)]
 async fn stop_unlinks_the_chat(app: Application) -> laravel::Result<()> {
     let user = User::factory().with_telegram(CHAT).create().await?;
     let http = telegram_ok();

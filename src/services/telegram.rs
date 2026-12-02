@@ -102,11 +102,13 @@ impl TelegramClient {
     /// Waits up to `wait` for updates after `offset`. Asking with an offset also tells Telegram
     /// that every earlier update was handled.
     pub async fn get_updates(&self, offset: Option<i64>, wait: Duration) -> Result<Vec<Update>, TelegramError> {
-        let body = json!({
-            "offset": offset,
+        let mut body = json!({
             "timeout": wait.as_secs(),
             "allowed_updates": ["message"],
         });
+        if let Some(offset) = offset {
+            body["offset"] = offset.into();
+        }
 
         self.call("getUpdates", body, wait + REQUEST_TIMEOUT).await
     }
