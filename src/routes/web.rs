@@ -1,12 +1,42 @@
-use laravel::http::middleware::PreventRequestForgery;
+use laravel::auth::{Authenticate, RedirectIfAuthenticated};
+use laravel::http::middleware::{PreventRequestForgery, Throttle};
 use laravel::prelude::*;
 use laravel::routing::resource;
 
+use crate::http::handlers::auth::{
+    email_verification_links, email_verifications, password_reset_links, password_resets, registrations, sessions,
+};
 use crate::http::handlers::{prices, regions};
 
 pub fn routes(route: &mut Router) {
     route.get("/", prices::index);
     resource!(regions::commodities::{show});
+
+    route.middleware(RedirectIfAuthenticated).group(|route| {
+        route.get("/register", registrations::create);
+        route.post("/register", registrations::store);
+
+        route.get("/login", sessions::create);
+        route.post("/login", sessions::store);
+
+        route.get("/forgot-password", password_reset_links::create);
+        route.post("/forgot-password", password_reset_links::store);
+
+        route.get("/reset-password/{token}", password_resets::create);
+        route.post("/reset-password", password_resets::store);
+    });
+
+    route.middleware(Authenticate).group(|route| {
+        route.post("/logout", sessions::destroy);
+
+        route.get("/verify-email", email_verification_links::create);
+        route
+            .post("/verify-email", email_verification_links::store)
+            .middleware(Throttle::per_minute(6).bucket("verification-resend"));
+        route
+            .get("/verify-email/{id}/{hash}", email_verifications::store)
+            .middleware(Throttle::per_minute(6).bucket("verification-verify"));
+    });
 
     route
         .fallback(async || laravel::abort(404))
