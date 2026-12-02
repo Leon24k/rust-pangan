@@ -1,0 +1,186 @@
+use app::actions::prices;
+use app::jobs::ImportDailyPrices;
+use app::mail::PriceImportFailed;
+use app::models::{Commodity, MarketType, Price, PriceSnapshot, Region, SnapshotStatus};
+use laravel::http::client;
+use laravel::mail;
+use laravel::model::{create, row};
+use laravel::testing::prelude::*;
+use laravel::time::Timestamp;
+use laravel::time::civil::date;
+
+const GRID: &str = include_str!("fixtures/pihps/grid_jakarta_pusat.json");
+const COMMODITIES: &str = include_str!("fixtures/pihps/commodities.json");
+
+fn with_admin() -> Application {
+    app::testing::configure()
+        .with_env("ADMIN_EMAIL", "ops@example.com")
+        .create()
+}
+
+async fn jakarta_pusat() -> laravel::Result<Region> {
+    let response: serde_json::Value = serde_json::from_str(COMMODITIES)?;
+    let commodities = response["data"].as_array().unwrap().iter().filter_map(|item| {
+        let id: i64 = item["id"].as_str()?.strip_prefix("com_")?.parse().ok()?;
+
+        Some(row!(Commodity {
+            id,
+            category_name: "Fixture",
+            name: item["name"].as_str()?.trim(),
+            unit: "kg",
+            sort: id as i32,
+        }))
+    });
+    Commodity::insert(commodities).await?;
+
+    create!(Region {
+        id: 34,
+        province_id: 13,
+        province_name: "DKI Jakarta",
+        name: "Kota Jakarta Pusat",
+    })
+    .await
+}
+
+fn wednesday_evening_in_jakarta() -> Timestamp {
+    "2026-12-01T12:00:00Z".parse().unwrap()
+}
+
+#[laravel::test]
+async fn importing_a_grid_twice_leaves_the_same_prices(_app: Application) -> laravel::Result<()> {
+    let region = jakarta_pusat().await?;
+    let http = client::fake().with("*GetGridDataDaerah*", GRID);
+    let (start, end) = (date(2026, 11, 23), date(2026, 12, 2));
+
+    let first = prices::import(&region, MarketType::Traditional, start, end).await?;
+    let second = prices::import(&region, MarketType::Traditional, start, end).await?;
+
+    assert_eq!((first.status, first.rows_imported), (SnapshotStatus::Imported, 147));
+    assert_eq!((second.status, second.rows_imported), (SnapshotStatus::Imported, 147));
+    assert_eq!(Price::query().count().await?, 147);
+    http.assert_sent_count(2);
+
+    let beras = Price::query()
+        .filter(Price::commodity_id.eq(1) & Price::date.eq(date(2026, 11, 23)))
+        .first()
+        .await?
+        .unwrap();
+    assert_eq!((beras.price_rupiah, beras.snapshot_id), (15_050, second.id));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_daily_import_skips_regions_that_already_have_todays_prices(app: Application) -> laravel::Result<()> {
+    jakarta_pusat().await?;
+    let http = client::fake().with("*GetGridDataDaerah*", GRID);
+    let mail = mail::fake();
+    app.travel_to(wednesday_evening_in_jakarta());
+
+    app.job(ImportDailyPrices).await.assert_succeeded();
+    app.job(ImportDailyPrices).await.assert_succeeded();
+
+    http.assert_sent_count(1);
+    assert_eq!(Price::query().count().await?, 147);
+    assert_eq!(PriceSnapshot::query().count().await?, 1);
+    mail.assert_nothing_sent();
+
+    Ok(())
+}
+
+#[laravel::test(app = with_admin)]
+async fn failed_imports_are_recorded_and_emailed(app: Application) -> laravel::Result<()> {
+    jakarta_pusat().await?;
+    let _http = client::fake().with("*GetGridDataDaerah*", client::response().status(503).body("down"));
+    let mail = mail::fake();
+    app.travel_to(wednesday_evening_in_jakarta());
+
+    app.job(ImportDailyPrices).await.assert_failed();
+
+    let snapshot = PriceSnapshot::query().first().await?.unwrap();
+    assert_eq!((snapshot.status, snapshot.http_status), (SnapshotStatus::Failed, 503));
+    assert_eq!(snapshot.error.as_deref(), Some("PIHPS answered with HTTP 503"));
+    assert_eq!(snapshot.body, "down");
+    assert_eq!(Price::query().count().await?, 0);
+    mail.assert_sent_where::<PriceImportFailed>(|sent| {
+        sent.has_to("ops@example.com")
+            && sent
+                .text()
+                .is_some_and(|text| text.contains("Kota Jakarta Pusat (#34)"))
+    });
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_failed_snapshot_imports_once_its_cause_is_fixed(_app: Application) -> laravel::Result<()> {
+    let region = jakarta_pusat().await?;
+    let _http = client::fake().with("*GetGridDataDaerah*", GRID.replace("Gula Pasir Lokal", "Gula Aren"));
+    let (start, end) = (date(2026, 11, 23), date(2026, 12, 2));
+
+    let error = prices::import(&region, MarketType::Traditional, start, end)
+        .await
+        .unwrap_err();
+    let snapshot = PriceSnapshot::query().first().await?.unwrap();
+    assert!(
+        error
+            .to_string()
+            .contains("`Gula Aren` is not in the commodities table")
+    );
+    assert_eq!(snapshot.status, SnapshotStatus::Failed);
+    assert_eq!(snapshot.error, Some(error.to_string()));
+
+    let mut gula = Commodity::find_or_fail(21).await?;
+    laravel::model::update!(gula { name: "Gula Aren" }).await?;
+    let snapshot = prices::reparse(snapshot).await?;
+
+    assert_eq!(
+        (snapshot.status, snapshot.rows_imported),
+        (SnapshotStatus::Imported, 147)
+    );
+    assert_eq!(snapshot.error, None);
+    assert_eq!(Price::query().count().await?, 147);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_jump_from_the_stored_price_holds_back_the_import(_app: Application) -> laravel::Result<()> {
+    let region = jakarta_pusat().await?;
+    let _http = client::fake().with("*GetGridDataDaerah*", GRID);
+    let (start, end) = (date(2026, 11, 20), date(2026, 11, 20));
+    let earlier = create!(PriceSnapshot {
+        region_id: region.id,
+        market_type: MarketType::Traditional.code(),
+        start_date: start,
+        end_date: end,
+        http_status: 200,
+        body: "{}",
+        status: SnapshotStatus::Imported,
+        rows_imported: 1,
+        fetched_at: laravel::now(),
+    })
+    .await?;
+    create!(Price {
+        region_id: region.id,
+        commodity_id: 1,
+        market_type: MarketType::Traditional.code(),
+        date: start,
+        price_rupiah: 5_000,
+        snapshot_id: earlier.id,
+    })
+    .await?;
+
+    let error = prices::import(&region, MarketType::Traditional, date(2026, 11, 23), date(2026, 12, 2))
+        .await
+        .unwrap_err();
+
+    assert!(
+        error
+            .to_string()
+            .contains("Beras Kualitas Bawah I on 2026-11-23: Rp5000 -> Rp15050")
+    );
+    assert_eq!(Price::query().count().await?, 1);
+
+    Ok(())
+}
