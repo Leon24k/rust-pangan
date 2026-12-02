@@ -39,14 +39,14 @@ pub enum ParseError {
     NoCommodityRows,
 }
 
-/// A price that moved more than the allowed fraction since the series' previous trading day.
+/// A price at least the suspect ratio above or below its series' last trusted price, such as a
+/// 10x typo; it's stored but treated as missing.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Anomaly {
+pub struct Suspect {
     pub commodity_id: CommodityId,
     pub date: Date,
-    pub previous: i64,
-    pub current: i64,
-    pub change: f64,
+    pub trusted: i64,
+    pub price_rupiah: i64,
 }
 
 const CATEGORY_LEVEL: i64 = 1;
@@ -109,43 +109,40 @@ pub fn parse_grid(body: &str, commodities: &HashMap<String, CommodityId>) -> Res
     Ok(prices)
 }
 
-/// Flags each price that moved more than `max_daily_change` (0.5 = 50%) from the series'
-/// previous trading day, taken from earlier dates in `prices` or else from `previous`.
-pub fn validate(
-    prices: &[ParsedPrice],
-    previous: &HashMap<CommodityId, i64>,
-    max_daily_change: f64,
-) -> Result<(), Vec<Anomaly>> {
+/// Flags each price that is `ratio` times (3.0 = 3x) or more above or below the series' last
+/// trusted price, taken from earlier dates in `prices` or else from `trusted`. A suspect price
+/// never becomes the trusted one, so a lone typo flags only itself.
+pub fn suspects(prices: &[ParsedPrice], trusted: &HashMap<CommodityId, i64>, ratio: f64) -> Vec<Suspect> {
     let mut series: Vec<&ParsedPrice> = prices.iter().collect();
     series.sort_by_key(|price| (price.commodity_id, price.date));
 
-    let mut anomalies = Vec::new();
-    let mut last: Option<(CommodityId, i64)> = None;
+    let mut trusted = trusted.clone();
+    let mut suspects = Vec::new();
 
     for price in series {
-        let before = match last {
-            Some((commodity_id, value)) if commodity_id == price.commodity_id => Some(value),
-            _ => previous.get(&price.commodity_id).copied(),
-        };
+        if let Some(&before) = trusted.get(&price.commodity_id) {
+            let (low, high) = if before < price.price_rupiah {
+                (before, price.price_rupiah)
+            } else {
+                (price.price_rupiah, before)
+            };
 
-        if let Some(before) = before {
-            let change = (price.price_rupiah - before).abs() as f64 / before as f64;
-
-            if change > max_daily_change {
-                anomalies.push(Anomaly {
+            if high as f64 / low as f64 >= ratio {
+                suspects.push(Suspect {
                     commodity_id: price.commodity_id,
                     date: price.date,
-                    previous: before,
-                    current: price.price_rupiah,
-                    change,
+                    trusted: before,
+                    price_rupiah: price.price_rupiah,
                 });
+
+                continue;
             }
         }
 
-        last = Some((price.commodity_id, price.price_rupiah));
+        trusted.insert(price.commodity_id, price.price_rupiah);
     }
 
-    if anomalies.is_empty() { Ok(()) } else { Err(anomalies) }
+    suspects
 }
 
 fn row_prices(

@@ -1,6 +1,6 @@
 use app::actions::prices;
 use app::jobs::ImportDailyPrices;
-use app::mail::PriceImportFailed;
+use app::mail::PriceImportReport;
 use app::models::{Commodity, MarketType, Price, PriceSnapshot, Region, SnapshotStatus};
 use laravel::http::client;
 use laravel::mail;
@@ -52,8 +52,12 @@ async fn importing_a_grid_twice_leaves_the_same_prices(_app: Application) -> lar
     let http = client::fake().with("*GetGridDataDaerah*", GRID);
     let (start, end) = (date(2026, 11, 23), date(2026, 12, 2));
 
-    let first = prices::import(&region, MarketType::Traditional, start, end).await?;
-    let second = prices::import(&region, MarketType::Traditional, start, end).await?;
+    let first = prices::import(&region, MarketType::Traditional, start, end)
+        .await?
+        .snapshot;
+    let second = prices::import(&region, MarketType::Traditional, start, end)
+        .await?
+        .snapshot;
 
     assert_eq!((first.status, first.rows_imported), (SnapshotStatus::Imported, 147));
     assert_eq!((second.status, second.rows_imported), (SnapshotStatus::Imported, 147));
@@ -102,7 +106,7 @@ async fn failed_imports_are_recorded_and_emailed(app: Application) -> laravel::R
     assert_eq!(snapshot.error.as_deref(), Some("PIHPS answered with HTTP 503"));
     assert_eq!(snapshot.body, "down");
     assert_eq!(Price::query().count().await?, 0);
-    mail.assert_sent_where::<PriceImportFailed>(|sent| {
+    mail.assert_sent_where::<PriceImportReport>(|sent| {
         sent.has_to("ops@example.com")
             && sent
                 .text()
@@ -132,7 +136,7 @@ async fn a_failed_snapshot_imports_once_its_cause_is_fixed(_app: Application) ->
 
     let mut gula = Commodity::find_or_fail(21).await?;
     laravel::model::update!(gula { name: "Gula Aren" }).await?;
-    let snapshot = prices::reparse(snapshot).await?;
+    let snapshot = prices::reparse(snapshot).await?.snapshot;
 
     assert_eq!(
         (snapshot.status, snapshot.rows_imported),
@@ -144,43 +148,35 @@ async fn a_failed_snapshot_imports_once_its_cause_is_fixed(_app: Application) ->
     Ok(())
 }
 
-#[laravel::test]
-async fn a_jump_from_the_stored_price_holds_back_the_import(_app: Application) -> laravel::Result<()> {
-    let region = jakarta_pusat().await?;
-    let _http = client::fake().with("*GetGridDataDaerah*", GRID);
-    let (start, end) = (date(2026, 11, 20), date(2026, 11, 20));
-    let earlier = create!(PriceSnapshot {
-        region_id: region.id,
-        market_type: MarketType::Traditional.code(),
-        start_date: start,
-        end_date: end,
-        http_status: 200,
-        body: "{}",
-        status: SnapshotStatus::Imported,
-        rows_imported: 1,
-        fetched_at: laravel::now(),
-    })
-    .await?;
-    create!(Price {
-        region_id: region.id,
-        commodity_id: 1,
-        market_type: MarketType::Traditional.code(),
-        date: start,
-        price_rupiah: 5_000,
-        snapshot_id: earlier.id,
-    })
-    .await?;
+#[laravel::test(app = with_admin)]
+async fn a_typo_is_imported_as_a_suspect_price_and_reported(app: Application) -> laravel::Result<()> {
+    jakarta_pusat().await?;
+    let typo = GRID.replacen(r#""25/11/2026":"15,050""#, r#""25/11/2026":"1,505""#, 1);
+    let _http = client::fake().with("*GetGridDataDaerah*", typo);
+    let mail = mail::fake();
+    app.travel_to(wednesday_evening_in_jakarta());
 
-    let error = prices::import(&region, MarketType::Traditional, date(2026, 11, 23), date(2026, 12, 2))
-        .await
-        .unwrap_err();
+    app.job(ImportDailyPrices).await.assert_succeeded();
 
-    assert!(
-        error
-            .to_string()
-            .contains("Beras Kualitas Bawah I on 2026-11-23: Rp5000 -> Rp15050")
+    let snapshot = PriceSnapshot::query().first().await?.unwrap();
+    let suspects = Price::query().filter(Price::is_suspect.eq(true)).get().await?;
+    assert_eq!(
+        (snapshot.status, snapshot.rows_imported),
+        (SnapshotStatus::Imported, 147)
     );
-    assert_eq!(Price::query().count().await?, 1);
+    assert_eq!(suspects.len(), 1);
+    assert_eq!(
+        (suspects[0].commodity_id, suspects[0].date, suspects[0].price_rupiah),
+        (1, date(2026, 11, 25), 1_505)
+    );
+    mail.assert_sent_where::<PriceImportReport>(|sent| {
+        sent.has_to("ops@example.com")
+            && sent.text().is_some_and(|text| {
+                text.contains(
+                    "Kota Jakarta Pusat (#34) (Pasar Tradisional): Beras Kualitas Bawah I on 2026-11-25: Rp1505 after Rp15050",
+                )
+            })
+    });
 
     Ok(())
 }
@@ -202,9 +198,11 @@ async fn replaying_an_older_snapshot_keeps_the_newer_prices(_app: Application) -
     })
     .await?;
     let _http = client::fake().with("*GetGridDataDaerah*", GRID);
-    let newer = prices::import(&region, MarketType::Traditional, start, end).await?;
+    let newer = prices::import(&region, MarketType::Traditional, start, end)
+        .await?
+        .snapshot;
 
-    let replayed = prices::reparse(older).await?;
+    let replayed = prices::reparse(older).await?.snapshot;
 
     let beras = Price::query()
         .filter(Price::commodity_id.eq(1) & Price::date.eq(start))

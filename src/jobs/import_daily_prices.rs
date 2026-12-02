@@ -10,7 +10,7 @@ use laravel::time::civil::Date;
 use crate::actions;
 use crate::config::pihps::Pihps;
 use crate::config::services::Admin;
-use crate::mail::{ImportFailure, PriceImportFailed};
+use crate::mail::{ImportIssue, PriceImportReport};
 use crate::models::{MarketType, Price, Region};
 
 /// PIHPS dates are Jakarta dates (WIB, UTC+7 all year)...
@@ -44,39 +44,56 @@ async fn import_missing(market_types: &[MarketType], admin_email: Option<&str>) 
     let regions = Region::query().order_by(Region::id.asc()).get().await?;
 
     let mut failures = Vec::new();
+    let mut suspects = Vec::new();
 
     for &market_type in market_types {
         let imported_today = regions_with_prices_on(today, market_type).await?;
 
         for region in regions.iter().filter(|region| !imported_today.contains(&region.id)) {
-            if let Err(error) = actions::prices::import(region, market_type, start, today).await {
-                tracing::warn!(region = region.id, %market_type, %error, "PIHPS import failed");
+            let issue = |detail: String| ImportIssue {
+                region: format!("{} (#{})", region.name, region.id),
+                market_type: market_type.to_string(),
+                detail,
+            };
 
-                failures.push(ImportFailure {
-                    region: format!("{} (#{})", region.name, region.id),
-                    market_type: market_type.to_string(),
-                    error: error.to_string(),
-                });
+            match actions::prices::import(region, market_type, start, today).await {
+                Ok(import) => suspects.extend(import.suspects.iter().map(|suspect| issue(suspect.to_string()))),
+                Err(error) => {
+                    tracing::warn!(region = region.id, %market_type, %error, "PIHPS import failed");
+                    failures.push(issue(error.to_string()));
+                }
             }
         }
     }
 
-    if failures.is_empty() {
+    if failures.is_empty() && suspects.is_empty() {
         return Ok(());
     }
 
-    let message = format!("{} PIHPS imports failed for {today}", failures.len());
+    let failed = failures.len();
 
     match admin_email {
         Some(email) => {
             mail::to(email)
-                .send(PriceImportFailed { date: today, failures })
+                .send(PriceImportReport {
+                    date: today,
+                    failures,
+                    suspects,
+                })
                 .await?;
         }
-        None => tracing::warn!("ADMIN_EMAIL is not set, so no one was emailed about the failed imports"),
+        None => tracing::warn!(
+            "ADMIN_EMAIL is not set, so no one was emailed about the import's failures or suspect prices"
+        ),
     }
 
-    Err(laravel::Error::msg(message))
+    if failed > 0 {
+        return Err(laravel::Error::msg(format!(
+            "{failed} PIHPS imports failed for {today}"
+        )));
+    }
+
+    Ok(())
 }
 
 async fn regions_with_prices_on(date: Date, market_type: MarketType) -> laravel::Result<HashSet<i64>> {

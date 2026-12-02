@@ -32,7 +32,16 @@ async fn reparse(
         let id = snapshot.id;
 
         match actions::prices::reparse(snapshot).await {
-            Ok(snapshot) => console.info(format!("Snapshot #{id}: imported {} prices.", snapshot.rows_imported)),
+            Ok(import) => {
+                console.info(format!(
+                    "Snapshot #{id}: imported {} prices.",
+                    import.snapshot.rows_imported
+                ));
+
+                for suspect in &import.suspects {
+                    console.warn(format!("Snapshot #{id}: suspect price {suspect}"));
+                }
+            }
             Err(error) => {
                 failed += 1;
                 console.error(format!("Snapshot #{id} failed: {error}"));

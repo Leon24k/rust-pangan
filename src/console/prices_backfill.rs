@@ -44,10 +44,16 @@ async fn backfill(
                 let label = format!("{} · {market_type} · {start}..{end}", region.name);
 
                 match actions::prices::import(region, market_type, start, end).await {
-                    Ok(snapshot) => console.info(format!(
-                        "{label}: {} prices (snapshot #{})",
-                        snapshot.rows_imported, snapshot.id
-                    )),
+                    Ok(import) => {
+                        console.info(format!(
+                            "{label}: {} prices (snapshot #{})",
+                            import.snapshot.rows_imported, import.snapshot.id
+                        ));
+
+                        for suspect in &import.suspects {
+                            console.warn(format!("{label}: suspect price {suspect}"));
+                        }
+                    }
                     Err(error) => {
                         failed += 1;
                         console.error(format!("{label}: {error}"));

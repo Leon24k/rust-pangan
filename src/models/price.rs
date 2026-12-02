@@ -11,6 +11,8 @@ use crate::models::{Commodity, PriceSnapshot, Region};
 use crate::support::pihps::CommodityId;
 use crate::support::prices::{Point, Series};
 
+/// A stored PIHPS price. Suspect prices are kept for the record but hidden from users, so the
+/// readers below query the `reported_prices` view, which leaves them out.
 #[model]
 pub struct Price {
     pub id: i64,
@@ -20,6 +22,8 @@ pub struct Price {
     pub date: Date,
     pub price_rupiah: i64,
     pub snapshot_id: i64,
+    #[default]
+    pub is_suspect: bool,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 
@@ -40,7 +44,7 @@ impl Price {
         let market_type = market_type.code();
 
         let latest = db::query!(
-            "SELECT DISTINCT ON (commodity_id) commodity_id, date, price_rupiah FROM prices
+            "SELECT DISTINCT ON (commodity_id) commodity_id, date, price_rupiah FROM reported_prices
              WHERE region_id = {region_id} AND market_type = {market_type}
              ORDER BY commodity_id, date DESC"
         )
@@ -62,10 +66,10 @@ impl Price {
         let market_type = market_type.code();
 
         let rows = db::query!(
-            "SELECT commodity_id, date, price_rupiah FROM prices
+            "SELECT commodity_id, date, price_rupiah FROM reported_prices
              WHERE region_id = {region_id} AND market_type = {market_type} AND date >= (
                  SELECT min(date) FROM (
-                     SELECT DISTINCT date FROM prices
+                     SELECT DISTINCT date FROM reported_prices
                      WHERE region_id = {region_id} AND market_type = {market_type}
                      ORDER BY date DESC LIMIT {trading_days}
                  ) AS recent
@@ -109,15 +113,16 @@ impl Price {
         let market_type = market_type.code();
 
         let days = db::query!(
-            "SELECT days.date, prices.price_rupiah FROM (
-                 SELECT DISTINCT date FROM prices
+            "SELECT days.date, reported.price_rupiah FROM (
+                 SELECT DISTINCT date FROM reported_prices
                  WHERE region_id = {region_id} AND market_type = {market_type} AND date > (
-                     SELECT max(date) FROM prices
+                     SELECT max(date) FROM reported_prices
                      WHERE region_id = {region_id} AND market_type = {market_type}
                  ) - make_interval(months => {months})
              ) AS days
-             LEFT JOIN prices ON prices.region_id = {region_id} AND prices.commodity_id = {commodity_id}
-                 AND prices.market_type = {market_type} AND prices.date = days.date"
+             LEFT JOIN reported_prices AS reported ON reported.region_id = {region_id}
+                 AND reported.commodity_id = {commodity_id} AND reported.market_type = {market_type}
+                 AND reported.date = days.date"
         )
         .select_as::<Day>()
         .await?;

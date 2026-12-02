@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use app::support::pihps::{CommodityId, ParseError, ParsedPrice, parse_grid, validate};
+use app::support::pihps::{CommodityId, ParseError, ParsedPrice, parse_grid, suspects};
 use laravel::time::civil::{Date, date};
 
 const GRID: &str = include_str!("fixtures/pihps/grid_jakarta_pusat.json");
@@ -103,32 +103,49 @@ fn unrecognized_responses_fail_loudly() {
 }
 
 #[laravel::test]
-fn ordinary_price_moves_pass_validation() {
+fn a_lone_typo_flags_only_itself() {
     let prices = [
-        price(16, date(2026, 11, 23), 60_000),
-        price(16, date(2026, 11, 24), 75_000),
-        price(16, date(2026, 11, 25), 50_000),
+        price(9, date(2026, 11, 24), 170_000),
+        price(9, date(2026, 11, 25), 17_000),
+        price(9, date(2026, 11, 26), 170_000),
     ];
-    let previous = HashMap::from([(16, 55_000)]);
+    let trusted = HashMap::from([(9, 170_000)]);
 
-    assert!(validate(&prices, &previous, 0.5).is_ok());
+    let suspects = suspects(&prices, &trusted, 3.0);
+
+    assert_eq!(suspects.len(), 1);
+    assert_eq!(
+        (suspects[0].date, suspects[0].trusted, suspects[0].price_rupiah),
+        (date(2026, 11, 25), 170_000, 17_000)
+    );
 }
 
 #[laravel::test]
-fn a_jump_over_the_limit_is_an_anomaly() {
+fn a_real_chili_spike_is_not_suspect() {
     let prices = [
-        price(16, date(2026, 11, 24), 95_000),
-        price(16, date(2026, 11, 23), 60_000),
-        price(1, date(2026, 11, 23), 15_050),
+        price(12, date(2026, 8, 17), 28_400),
+        price(12, date(2026, 8, 18), 56_600),
+        price(16, date(2026, 8, 18), 95_000),
     ];
-    let previous = HashMap::from([(1, 9_000)]);
+    let trusted = HashMap::from([(16, 62_500)]);
 
-    let anomalies = validate(&prices, &previous, 0.5).unwrap_err();
+    assert_eq!(suspects(&prices, &trusted, 3.0), []);
+}
 
-    assert_eq!(anomalies.len(), 2);
-    assert_eq!((anomalies[0].commodity_id, anomalies[0].previous), (1, 9_000));
-    assert_eq!(
-        (anomalies[1].commodity_id, anomalies[1].date, anomalies[1].current),
-        (16, date(2026, 11, 24), 95_000)
-    );
+#[laravel::test]
+fn the_first_trusted_price_comes_from_the_batch_when_none_is_stored() {
+    let prices = [
+        price(1, date(2026, 11, 24), 150_500),
+        price(1, date(2026, 11, 23), 15_050),
+        price(16, date(2026, 11, 23), 25_000),
+    ];
+    let trusted = HashMap::from([(16, 75_000)]);
+
+    let suspects = suspects(&prices, &trusted, 3.0);
+
+    let flagged: Vec<_> = suspects
+        .iter()
+        .map(|suspect| (suspect.commodity_id, suspect.date))
+        .collect();
+    assert_eq!(flagged, [(1, date(2026, 11, 24)), (16, date(2026, 11, 23))]);
 }

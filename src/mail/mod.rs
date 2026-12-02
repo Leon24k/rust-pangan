@@ -1,3 +1,3 @@
-mod price_import_failed;
+mod price_import_report;
 
-pub use price_import_failed::{ImportFailure, PriceImportFailed};
+pub use price_import_report::{ImportIssue, PriceImportReport};

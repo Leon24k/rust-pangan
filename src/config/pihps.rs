@@ -28,9 +28,10 @@ pub struct Pihps {
     #[env("PIHPS_MARKET_TYPES", default = MarketTypes(vec![MarketType::Traditional]))]
     pub market_types: MarketTypes,
 
-    /// The largest day-over-day change accepted as real, as a fraction (0.5 is 50%).
-    #[env("PIHPS_MAX_DAILY_CHANGE", default = 0.5)]
-    pub max_daily_change: f64,
+    /// How many times above or below its series' last trusted price a price must be to be
+    /// flagged as suspect and hidden from users (3.0 is 3x or 1/3).
+    #[env("PIHPS_SUSPECT_RATIO", default = 3.0)]
+    pub suspect_ratio: f64,
 }
 
 #[derive(Debug, Clone, Default)]

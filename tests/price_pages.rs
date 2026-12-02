@@ -1,5 +1,5 @@
 use app::models::{Commodity, MarketType, Price, PriceSnapshot, Region, SnapshotStatus};
-use laravel::model::{create, row};
+use laravel::model::{create, row, update};
 use laravel::testing::prelude::*;
 use laravel::time::civil::{Date, date};
 
@@ -172,6 +172,27 @@ async fn the_history_of_an_unknown_city_or_commodity_is_not_found(app: Applicati
 
     app.get("/regions/999/commodities/16").await.assert_status(404);
     app.get("/regions/34/commodities/999").await.assert_status(404);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn suspect_prices_are_shown_as_missing(app: Application) -> laravel::Result<()> {
+    let jakarta = region(34, "Kota Jakarta Pusat").await?;
+    let sapi = commodity(9, "Daging Sapi", "Daging Sapi Kualitas 1").await?;
+    let days = [date(2026, 11, 24), date(2026, 11, 25), date(2026, 11, 26)];
+    record(&jakarta, &sapi, &[(days[0], 170_000), (days[2], 170_000)]).await?;
+    record(&jakarta, &sapi, &[(days[1], 17_000)]).await?;
+    let mut typo = Price::query().filter(Price::date.eq(days[1])).first().await?.unwrap();
+    update!(typo { is_suspect: true }).await?;
+
+    app.get("/regions/34/commodities/9").await.assert_inertia().equals(
+        "points",
+        json!([
+            { "date": "2026-11-24", "price_rupiah": 170_000 },
+            { "date": "2026-11-26", "price_rupiah": 170_000 },
+        ]),
+    );
 
     Ok(())
 }
