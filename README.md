@@ -54,6 +54,17 @@ Put these in `/srv/harga-pangan/.env`:
 
 Keep `QUEUE_CONNECTION=database` and `CACHE_STORE=database`. Rate limits, the Telegram poller's position, and `queue:restart` all live in the cache.
 
+### First deploy
+
+A new database has no cities, commodities, or prices, and the price board answers `404` until it does. After the first `migrate`, load them once:
+
+```shell
+./harga-pangan pihps:sync                                           # about 2 minutes
+./harga-pangan prices:backfill --from 2026-06-01 --to 2026-12-11    # about 35 minutes for these 6 months
+```
+
+Pick the dates you want charts to reach back to, ending today. The backfill can be stopped and run again; it overwrites what it already stored. From then on the scheduler keeps prices current, and each run also fetches the previous 6 days again, so a server that was down for a few days catches up on its own. After a longer outage, backfill the gap.
+
 ### Deploy
 
 On each deploy, replace the files, then run the migrations and restart the processes:
