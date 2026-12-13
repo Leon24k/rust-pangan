@@ -48,7 +48,7 @@ pub async fn store(
     .await?;
 
     auth.login(&user).await?;
-    verification.send_link(&user).await?;
+    email_verification_links::send_link(&user, &verification).await?;
 
     Ok(redirect!(email_verification_links::create))
 }

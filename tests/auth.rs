@@ -1,5 +1,5 @@
+use app::mail::{ResetPasswordLink, VerifyEmailAddress};
 use app::models::User;
-use laravel::auth::{ResetPasswordEmail, VerificationEmail};
 use laravel::mail;
 use laravel::model::create;
 use laravel::testing::prelude::*;
@@ -27,8 +27,10 @@ async fn a_new_user_registers_verifies_their_email_logs_out_and_back_in(app: App
         .await
         .assert_redirect_to("/verify-email");
 
-    let emails = mail.queued::<VerificationEmail>();
+    let emails = mail.queued::<VerifyEmailAddress>();
     assert_eq!(emails.len(), 1);
+    assert_eq!(emails[0].subject(), "Verifikasi alamat email Anda");
+    assert!(emails[0].has_to("siti@example.com"));
     app.get(&emails[0].mailable().url)
         .acting_as(&user)
         .await
@@ -136,10 +138,16 @@ async fn users_can_reset_their_password(app: Application) -> laravel::Result<()>
         .await
         .assert_redirect();
 
-    let emails = mail.queued::<ResetPasswordEmail>();
-    let token = &emails[0].mailable().token;
+    let emails = mail.queued::<ResetPasswordLink>();
+    assert_eq!(emails[0].subject(), "Atur ulang kata sandi Anda");
+    let link = &emails[0].mailable().url;
+    let token = link
+        .split_once("/reset-password/")
+        .and_then(|(_, rest)| rest.split('?').next())
+        .unwrap()
+        .to_owned();
 
-    app.get(format!("/reset-password/{token}?email={}", user.email))
+    app.get(link)
         .await
         .assert_ok()
         .assert_inertia()
@@ -160,6 +168,34 @@ async fn users_can_reset_their_password(app: Application) -> laravel::Result<()>
         .form([("email", user.email.as_str()), ("password", "new-password")])
         .await
         .assert_authenticated_as(&user);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_stale_reset_link_asks_for_a_new_one(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+
+    app.get(format!("/reset-password/not-a-token?email={}", user.email))
+        .await
+        .assert_redirect_to("/forgot-password")
+        .assert_session_has(
+            "status",
+            "Tautan atur ulang itu sudah kedaluwarsa atau tidak valid. Minta tautan baru.",
+        );
+
+    app.post("/reset-password")
+        .form([
+            ("token", "not-a-token"),
+            ("email", user.email.as_str()),
+            ("password", "new-password"),
+            ("password_confirmation", "new-password"),
+        ])
+        .await
+        .assert_invalid_messages(&[(
+            "email",
+            "Tautan atur ulang itu sudah kedaluwarsa atau tidak valid. Minta tautan baru.",
+        )]);
 
     Ok(())
 }
