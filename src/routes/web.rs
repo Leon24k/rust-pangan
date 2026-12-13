@@ -1,6 +1,7 @@
 use laravel::auth::{Authenticate, RedirectIfAuthenticated, RequireVerifiedEmail};
 use laravel::http::middleware::{PreventRequestForgery, Throttle, ValidateSignature};
 use laravel::prelude::*;
+use laravel::rate_limit::Limit;
 use laravel::routing::resource;
 
 use crate::http::handlers::auth::{
@@ -25,16 +26,24 @@ pub fn routes(route: &mut Router) {
 
     route.middleware(RedirectIfAuthenticated).group(|route| {
         route.get("/register", registrations::create);
-        route.post("/register", registrations::store);
+        route
+            .post("/register", registrations::store)
+            .middleware(Throttle::per_minute(5).and(Limit::per_hour(20)).bucket("register"));
 
         route.get("/login", sessions::create);
         route.post("/login", sessions::store);
 
         route.get("/forgot-password", password_reset_links::create);
-        route.post("/forgot-password", password_reset_links::store);
+        route.post("/forgot-password", password_reset_links::store).middleware(
+            Throttle::per_minute(3)
+                .and(Limit::per_hour(10))
+                .bucket("password-reset-link"),
+        );
 
         route.get("/reset-password/{token}", password_resets::create);
-        route.post("/reset-password", password_resets::store);
+        route
+            .post("/reset-password", password_resets::store)
+            .middleware(Throttle::per_minute(6).bucket("password-reset"));
     });
 
     route.middleware(Authenticate).group(|route| {

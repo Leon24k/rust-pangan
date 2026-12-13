@@ -199,3 +199,20 @@ async fn a_stale_reset_link_asks_for_a_new_one(app: Application) -> laravel::Res
 
     Ok(())
 }
+
+#[laravel::test]
+async fn reset_link_requests_are_throttled(app: Application) -> laravel::Result<()> {
+    for _ in 0..3 {
+        app.post("/forgot-password")
+            .form([("email", "siapa@example.com")])
+            .await
+            .assert_redirect();
+    }
+
+    app.post("/forgot-password")
+        .form([("email", "siapa@example.com")])
+        .await
+        .assert_status(429);
+
+    Ok(())
+}
