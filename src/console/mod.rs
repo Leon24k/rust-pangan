@@ -1,6 +1,5 @@
 mod alerts_evaluate;
 mod digest_send;
-mod inspire;
 mod pihps_sync;
 mod prices_backfill;
 mod prices_import;
