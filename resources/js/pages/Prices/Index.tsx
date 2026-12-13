@@ -39,7 +39,7 @@ export default function Index({ region, regions, prices, latest_date, watched }:
 
             <header className="flex flex-col gap-3 px-4 pt-6 pb-4">
                 <div>
-                    <h1 className="text-xl font-bold">Harga hari ini</h1>
+                    <h1 className="text-xl font-bold">Harga pangan terbaru</h1>
                     <p className="text-sm text-stone-500">Harga terakhir dan perubahan 5 hari pasar terakhir.</p>
                 </div>
 

@@ -73,7 +73,9 @@ export default function Show({
                 </Link>
                 <div className="flex items-center justify-between gap-3">
                     <h1 className="text-xl font-bold">{commodity.name}</h1>
-                    <WatchButton regionId={region.id} commodityId={commodity.id} watchItem={watch_item} />
+                    {(latest || watch_item) && (
+                        <WatchButton regionId={region.id} commodityId={commodity.id} watchItem={watch_item} />
+                    )}
                 </div>
                 {latest?.price_rupiah != null ? (
                     <p className="flex flex-wrap items-baseline gap-x-2">
