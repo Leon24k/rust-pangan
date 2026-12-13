@@ -42,8 +42,8 @@ async fn one_email_per_user_lists_every_rule_that_fired(app: Application) -> lar
         email.has_to(&siti.email)
             && email.subject() == "Harga bergerak di Kota Jakarta Pusat"
             && email.text().is_some_and(|text| {
-                text.contains("Cabai Rawit Merah naik 18% dalam 5 hari bursa, Rp63.500 -> Rp74.900")
-                    && text.contains("Bawang Merah Ukuran Sedang naik 20% dalam 5 hari bursa, Rp40.000 -> Rp48.000")
+                text.contains("Cabai Rawit Merah naik 18% dalam 5 hari pasar, Rp63.500 -> Rp74.900")
+                    && text.contains("Bawang Merah Ukuran Sedang naik 20% dalam 5 hari pasar, Rp40.000 -> Rp48.000")
                     && text.contains("/regions/34/commodities/16")
                     && text.contains("/pantauan")
                     && text.contains("/berhenti-langganan/")
@@ -158,7 +158,7 @@ async fn a_falling_price_fires_a_down_rule(_app: Application) -> laravel::Result
 
     mail.assert_queued_where::<PriceAlertEmail>(|email| {
         email.text().is_some_and(|text| {
-            text.contains("Cabai Rawit Merah turun 12,5% dalam 5 hari bursa, Rp80.000 -> Rp70.000")
+            text.contains("Cabai Rawit Merah turun 12,5% dalam 5 hari pasar, Rp80.000 -> Rp70.000")
                 && !text.contains("naik")
         })
     });

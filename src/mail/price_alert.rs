@@ -48,7 +48,7 @@ impl Mailable for PriceAlertEmail {
     }
 }
 
-/// `Cabai Rawit Merah naik 18% dalam 5 hari bursa, Rp63.500 -> Rp74.900`.
+/// `Cabai Rawit Merah naik 18% dalam 5 hari pasar, Rp63.500 -> Rp74.900`.
 fn sentence(price_move: &PriceMove) -> String {
     format!("{} {}", price_move.commodity.name, price_move.summary())
 }

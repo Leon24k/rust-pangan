@@ -29,7 +29,7 @@ pub struct PriceMove {
 }
 
 impl PriceMove {
-    /// `naik 18% dalam 5 hari bursa, Rp63.500 -> Rp74.900`.
+    /// `naik 18% dalam 5 hari pasar, Rp63.500 -> Rp74.900`.
     pub fn summary(&self) -> String {
         let verb = match self.direction {
             Direction::Up => "naik",
@@ -37,7 +37,7 @@ impl PriceMove {
         };
 
         format!(
-            "{verb} {} dalam {} hari bursa, {} -> {}",
+            "{verb} {} dalam {} hari pasar, {} -> {}",
             indonesian::percent(self.change.pct),
             self.window_days,
             indonesian::rupiah(self.change.from),

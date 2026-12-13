@@ -51,11 +51,11 @@ export default function AlertRules({ watchItemId, rules }: { watchItemId: number
     );
 }
 
-/** `Kabari saya jika naik ≥ 15% dalam 5 hari bursa`. */
+/** `Kabari saya jika naik ≥ 15% dalam 5 hari pasar`. */
 function ruleSentence(rule: Pick<AlertRule, 'direction' | 'threshold_pct' | 'window_days'>): string {
     const verb = rule.direction === 'up' ? 'naik' : 'turun';
 
-    return `Kabari saya jika ${verb} ≥ ${threshold.format(Number(rule.threshold_pct))}% dalam ${rule.window_days} hari bursa`;
+    return `Kabari saya jika ${verb} ≥ ${threshold.format(Number(rule.threshold_pct))}% dalam ${rule.window_days} hari pasar`;
 }
 
 function RuleSentence({ rule, deleteHref, onEdit }: { rule: AlertRule; deleteHref: string; onEdit: () => void }) {
@@ -149,7 +149,7 @@ function RuleForm({ action, method, rule, onClose }: RuleFormProps) {
                                 </option>
                             ))}
                         </select>
-                        <span>hari bursa</span>
+                        <span>hari pasar</span>
                     </div>
 
                     {[errors.direction, errors.threshold_pct, errors.window_days].filter(Boolean).map((error) => (

@@ -22,7 +22,7 @@ impl Mailable for WeeklyDigestEmail {
 
         let text = format!(
             "Halo {name},\n\n\
-             Ini ringkasan harga pangan minggu ini, dibanding 5 hari bursa sebelumnya.\n\n\
+             Ini ringkasan harga pangan minggu ini, dibanding 5 hari pasar sebelumnya.\n\n\
              {cities}\n\n\
              Atur bahan pantauan dan peringatan Anda di {pantauan}\n\n\
              Sumber: PIHPS Nasional, Bank Indonesia. Harga rata-rata eceran pasar tradisional, bisa berbeda dengan harga pemasok Anda.\n\n\

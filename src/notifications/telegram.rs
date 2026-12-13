@@ -62,7 +62,7 @@ pub(super) fn price_alert(alert: &PriceAlert) -> laravel::Result<TelegramMessage
 
 /// The chat side of a [`WeeklyDigest`], one block per city as the email has.
 pub(super) fn weekly_digest(digest: &WeeklyDigest) -> laravel::Result<TelegramMessage> {
-    let header = "<b>Ringkasan harga pangan minggu ini</b>\nDibanding 5 hari bursa sebelumnya.";
+    let header = "<b>Ringkasan harga pangan minggu ini</b>\nDibanding 5 hari pasar sebelumnya.";
     let cities: Vec<String> = digest.cities.iter().map(city).collect();
     let footer = format!(
         "Atur bahan pantauan dan peringatan di {}.\n\n{SOURCE}\n{STOP}",

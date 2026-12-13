@@ -17,7 +17,7 @@ pub struct AlertRuleInput {
     threshold_pct: Decimal,
     #[validate(
         required.message("Pilih jangka waktunya."),
-        one_of("1", "5", "20").message("Pilih 1, 5, atau 20 hari bursa.")
+        one_of("1", "5", "20").message("Pilih 1, 5, atau 20 hari pasar.")
     )]
     window_days: i16,
 }

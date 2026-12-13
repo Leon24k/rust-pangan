@@ -292,7 +292,7 @@ async fn a_fired_rule_reaches_email_and_the_linked_chat(app: Application) -> lar
         "{text}"
     );
     assert!(
-        text.contains("• <b>Cabai Rawit Merah</b> naik 18% dalam 5 hari bursa, Rp63.500 -&gt; Rp74.900"),
+        text.contains("• <b>Cabai Rawit Merah</b> naik 18% dalam 5 hari pasar, Rp63.500 -&gt; Rp74.900"),
         "{text}"
     );
     assert!(text.contains("/regions/34/commodities/16\">Lihat grafik</a>"), "{text}");
